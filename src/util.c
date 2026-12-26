@@ -12,12 +12,37 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
-#ifdef __PROSPERO__
+#if defined(__PROSPERO__) && !defined(NATIVE_APP)
 #include <ps5/klog.h>
 #endif
 
 static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
+#ifdef NATIVE_APP
+static pthread_mutex_t g_time_mutex = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static FILE *g_log_file = NULL;
+
+static void safe_gmtime(time_t t, struct tm *out) {
+#ifdef NATIVE_APP
+    pthread_mutex_lock(&g_time_mutex);
+    struct tm *p = gmtime(&t);
+    if (p) *out = *p; else memset(out, 0, sizeof(*out));
+    pthread_mutex_unlock(&g_time_mutex);
+#else
+    gmtime_r(&t, out);
+#endif
+}
+
+static void safe_localtime(time_t t, struct tm *out) {
+#ifdef NATIVE_APP
+    pthread_mutex_lock(&g_time_mutex);
+    struct tm *p = localtime(&t);
+    if (p) *out = *p; else memset(out, 0, sizeof(*out));
+    pthread_mutex_unlock(&g_time_mutex);
+#else
+    localtime_r(&t, out);
+#endif
+}
 
 void *xmalloc(size_t size) {
     void *p = malloc(size ? size : 1);
@@ -168,7 +193,7 @@ long long now_us(void) {
 void format_iso(long long epoch, char *out, size_t outsz) {
     time_t t = (time_t)epoch;
     struct tm tm;
-    gmtime_r(&t, &tm);
+    safe_gmtime(t, &tm);
     strftime(out, outsz, "%Y-%m-%dT%H:%M:%SZ", &tm);
 }
 
@@ -191,7 +216,7 @@ void log_line(const char *fmt, ...) {
     struct timeval tv;
     struct tm tm;
     gettimeofday(&tv, NULL);
-    localtime_r(&tv.tv_sec, &tm);
+    safe_localtime(tv.tv_sec, &tm);
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
@@ -205,7 +230,7 @@ void log_line(const char *fmt, ...) {
         fflush(g_log_file);
     }
     pthread_mutex_unlock(&g_log_mutex);
-#ifdef __PROSPERO__
+#if defined(__PROSPERO__) && !defined(NATIVE_APP)
     klog_printf("[PS5SaveSync] %s\n", buf);
 #endif
 }

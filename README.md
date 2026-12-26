@@ -74,20 +74,46 @@ make host-test
 
 # ELF PS5 FW 13.60 (standard) et variante 4.xx
 LLVM_CONFIG=/usr/bin/llvm-config make ps5 ps5-4xx
+
+# Application native 4.xx + FPKG FW 4.00 (PPSA99011)
+./build-fpkg.sh
 ```
 
 > Si `prospero-lld` se plaint de `/usr/lib/llvm21/bin/ld.lld` absent, passez
 > `LLVM_CONFIG=/usr/bin/llvm-config` (même astuce que dans input-bridge). Le build produit :
 
 ```
-dist/PS5-Save-Sync-1.0.0.elf          # standard (FW 13.60)
+dist/PS5-Save-Sync-1.0.0.elf          # payload standard (FW 13.60)
 dist/PS5-Save-Sync-standard.elf
 dist/PS5-Save-Sync-1.0.0-b1.elf
-dist/PS5-Save-Sync-4xx-1.0.0.elf      # variante FW 4.xx (-DPS5_FW4XX)
+dist/PS5-Save-Sync-4xx-1.0.0.elf      # payload variante FW 4.xx (-DPS5_FW4XX)
 dist/PS5-Save-Sync-4xx.elf
+dist/PS5-Save-Sync-4xx.pkg            # FPKG FW 4.00 (application native PPSA99011)
+dist/PS5-Save-Sync-4xx-appfolder.zip  # dossier de titre PPSA99011 pour installation par dossier
+dist/SHA256SUMS-4xx.txt
 ```
 
+Le build FPKG utilise le boilerplate natif PS5 (tools/tooling/runtime GPL-3.0-or-later,
+helper Lapy MIT) : `./build-native.sh` compile l'application native (`NATIVE_APP PS5_FW4XX`)
+avec `eboot.bin`, `sce_module/libc.prx` et `lapy.elf`, puis `ps5-pkgkit` fabrique et vérifie
+le `.pkg` 4.00. Le premier build télécharge les dépendances épinglées dans `native-app/deps.json`
+(cache local `.deps/`, ignoré par Git) ; le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
+
 Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync .`).
+
+### Installation du FPKG 4.xx
+
+```bash
+# Copier dist/PS5-Save-Sync-4xx.pkg sur la PS5 (FTP/USB) puis l'installer avec
+# votre gestionnaire de paquets FPKG habituel (loader 4.xx).
+# Ou installer le dossier de titre décompressé depuis dist/PS5-Save-Sync-4xx-appfolder.zip.
+```
+
+L'application native apparaît sous le nom **PS5 Save Sync** (titre `PPSA99011`, FW requis 4.00).
+Elle utilise `/download0/ps5sync` comme dossier d'état (sandbox), demande l'élévation fichiers
+via le helper Lapy `lapy.elf` embarqué (comme input-bridge), puis expose le dashboard sur
+`http://<IP_PS5>:8096/`. Sans élévation disponible, l'app reste en sandbox `/download0`
+(config/dashboard fonctionnels, mais accès aux sauvegardes `/user/home` limité).
 
 ---
 
@@ -316,6 +342,9 @@ Le binaire hôte `build/ps5sync-host` peut aussi tourner sur PC avec
 
 ## Licence
 
-MIT — voir [LICENSE](LICENSE). Architecture et conventions de déploiement inspirées de
-`ps5-input-bridge` (même SDK, même état `/data/…`, même dashboard web embarqué, même logique de
-payload).
+MIT pour l'application Save Sync — voir [LICENSE](LICENSE). Les outils de packaging natif et le
+runtime shim repris du boilerplate `ps5-native-app-boilerplate` (comme dans input-bridge) sont
+sous GPL-3.0-or-later (`native-app/LICENSE`, `native-app/THIRD_PARTY_NOTICES.md`) ; le helper
+Lapy embarqué est sous MIT (`licenses/Lapy-MIT.txt` dans le dossier/FPKG). Architecture et
+conventions de déploiement inspirées de `ps5-input-bridge` (même SDK, même dashboard web embarqué,
+même logique payload/native).

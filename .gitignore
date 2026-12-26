@@ -3,3 +3,12 @@ src/dashboard_embed.h
 __pycache__/
 *.o
 *.log
+
+# Build natif / FPKG (outils téléchargés, cache et artefacts intermédiaires)
+.tools/
+native-app/.deps/
+native-app/build/
+native-app/dist/
+native-app/savesync_src/
+native-app/runtime/libc.prx
+native-app/third_party/

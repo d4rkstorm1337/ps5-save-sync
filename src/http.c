@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#ifdef __PROSPERO__
+#if defined(__PROSPERO__) || defined(NATIVE_APP)
 
 int sceNetInit(void);
 int sceNetPoolCreate(const char *, int, int);
@@ -112,7 +112,7 @@ int http_request(const char *method, const char *url, const http_header_t *heade
     return 0;
 }
 
-#else /* !__PROSPERO__ : client HTTP/1.1 simple pour les tests hotes (http://) */
+#else /* client HTTP/1.1 simple pour les tests hotes (http://) */
 
 #include <arpa/inet.h>
 #include <netdb.h>

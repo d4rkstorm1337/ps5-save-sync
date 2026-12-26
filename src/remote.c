@@ -586,7 +586,14 @@ static int s3_request(remote_t *r, const char *method, const char *key, kv_t *qu
     else sha256_hex("", 0, payload_hash);
     time_t t = time(NULL);
     struct tm tm;
+#ifdef NATIVE_APP
+    {
+        struct tm *tmp = gmtime(&t);
+        if (tmp) tm = *tmp; else memset(&tm, 0, sizeof(tm));
+    }
+#else
     gmtime_r(&t, &tm);
+#endif
     char amz_date[32], datestamp[16];
     strftime(amz_date, sizeof(amz_date), "%Y%m%dT%H%M%SZ", &tm);
     strftime(datestamp, sizeof(datestamp), "%Y%m%d", &tm);

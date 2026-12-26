@@ -24,6 +24,7 @@ static void handle_signal(int sig) {
     g_running = 0;
 }
 
+#ifndef NATIVE_APP
 static int elevate_privileges(void) {
 #ifdef __PROSPERO__
     if (geteuid() == 0) return 1;
@@ -40,6 +41,7 @@ static int elevate_privileges(void) {
     return 1;
 #endif
 }
+#endif /* !NATIVE_APP */
 
 static void *sync_thread_main(void *arg) {
     app_t *app = (app_t *)arg;
@@ -122,18 +124,28 @@ int main(int argc, char **argv) {
 
     const char *env_dir = getenv("PS5SYNC_STATE_DIR");
     const char *state_dir = env_dir && env_dir[0] ? env_dir : PS5SYNC_STATE_DIR;
-#ifndef NATIVE_APP
-    mkdir("/data", 0755);
-    mkdir("/user/data", 0755);
-#endif
-    mkdir_p(state_dir, 0755);
-
     static app_t app;
     memset(&app, 0, sizeof(app));
+#ifdef NATIVE_APP
+    mkdir("/download0", 0755);
+    mkdir_p(state_dir, 0755);
+    log_init(NULL);
+    {
+        extern int native_elevate_request(void);
+        int elev = native_elevate_request();
+        if (!elev) {
+            log_line("main: elevation Lapy indisponible (mode sandbox /download0)");
+        }
+    }
+#else
+    mkdir("/data", 0755);
+    mkdir("/user/data", 0755);
+    mkdir_p(state_dir, 0755);
     log_init(NULL);
     if (!elevate_privileges()) {
         /* on continue : les sauvegardes seront peut-etre inaccessibles */
     }
+#endif
     if (app_init(&app, state_dir) != 0) {
         fprintf(stderr, "ps5sync: initialisation impossible\n");
         return 1;
