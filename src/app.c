@@ -19,27 +19,36 @@ int app_init(app_t *app, const char *state_dir) {
     app_set_path(app, app->export_dir, sizeof(app->export_dir), "exports");
     app_set_path(app, app->stop_path, sizeof(app->stop_path), "stop");
     app_set_path(app, app->pid_path, sizeof(app->pid_path), "ps5sync.pid");
-    if (mkdir_p(app->state_dir, 0755) != 0) return -1;
-    mkdir_p(app->export_dir, 0755);
-    log_init(app->log_path);
     pthread_mutex_init(&app->mutex, NULL);
     pthread_mutex_init(&app->req_mutex, NULL);
     pthread_mutex_init(&app->cache_mutex, NULL);
+    config_defaults(&app->cfg);
+    save_status_list_init(&app->last_status);
+    if (mkdir_p(app->state_dir, 0755) != 0) {
+        /* on continue : les chemins restent definis, l'UI signalera l'erreur */
+    }
+    mkdir_p(app->export_dir, 0755);
+    log_init(app->log_path);
+    log_line("app: demarrage dans %s", app->state_dir);
     if (config_load(app->config_path, &app->cfg) != 0) {
         config_defaults(&app->cfg);
         config_save_text(app->config_path, &app->cfg);
     }
+    log_line("app: config chargee (port=%d interval=%d policy=%s saves=%s)",
+             app->cfg.port, app->cfg.interval, app->cfg.policy, app->cfg.saves_root);
     if (repo_init(&app->repo, app->repo_path) != 0) {
         log_line("app: initialisation du depot impossible : %s", app->repo_path);
-        return -1;
+        snprintf(app->repo.root, sizeof(app->repo.root), "%s", app->repo_path);
     }
+    log_line("app: depot pret");
     state_load(&app->state, app->state_path);
+    log_line("app: etat charge");
     app->port = app->cfg.port;
     app->running = 1;
-    save_status_list_init(&app->last_status);
     pthread_mutex_lock(&app->mutex);
     app_refresh_cache_locked(app);
     pthread_mutex_unlock(&app->mutex);
+    log_line("app: cache initial pret");
     return 0;
 }
 

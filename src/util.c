@@ -104,12 +104,19 @@ int sb_puts(sb_t *sb, const char *s) {
 }
 
 int sb_printf(sb_t *sb, const char *fmt, ...) {
+    /* Evite vsnprintf(NULL, 0, ...) : certains libc PS5 n'aiment pas s=NULL. */
+    char tmp[1024];
     va_list ap, ap2;
     va_start(ap, fmt);
     va_copy(ap2, ap);
-    int n = vsnprintf(NULL, 0, fmt, ap);
+    int n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
     va_end(ap);
     if (n < 0) { va_end(ap2); return -1; }
+    if ((size_t)n < sizeof(tmp)) {
+        sb_append(sb, tmp, (size_t)n);
+        va_end(ap2);
+        return 0;
+    }
     sb_reserve(sb, (size_t)n);
     vsnprintf(sb->data + sb->len, (size_t)n + 1, fmt, ap2);
     va_end(ap2);

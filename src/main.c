@@ -86,7 +86,10 @@ static void terminate_previous(void) {
     char probe[PS5SYNC_PATH_MAX];
     (void)probe;
     for (int k = 0; k < 3; k++) {
-        const char *stop = getenv("PS5SYNC_STATE_DIR");
+        const char *stop = NULL;
+#ifndef NATIVE_APP
+        stop = getenv("PS5SYNC_STATE_DIR");
+#endif
         char stop_path[PS5SYNC_PATH_MAX];
         if (stop && stop[0]) path_join(stop_path, sizeof(stop_path), stop, "stop");
         else snprintf(stop_path, sizeof(stop_path), "%s", PS5SYNC_STOP_FLAG);
@@ -94,10 +97,13 @@ static void terminate_previous(void) {
         if (fd >= 0) close(fd);
         usleep(100000);
     }
-    const char *state_env = getenv("PS5SYNC_STATE_DIR");
     char base[PS5SYNC_PATH_MAX];
+#ifndef NATIVE_APP
+    const char *state_env = getenv("PS5SYNC_STATE_DIR");
     if (state_env && state_env[0]) snprintf(base, sizeof(base), "%s", state_env);
-    else snprintf(base, sizeof(base), "%s", PS5SYNC_STATE_DIR);
+    else
+#endif
+    snprintf(base, sizeof(base), "%s", PS5SYNC_STATE_DIR);
     char stop_path[PS5SYNC_PATH_MAX];
     path_join(stop_path, sizeof(stop_path), base, "stop");
     unlink(stop_path);
@@ -126,8 +132,12 @@ int main(int argc, char **argv) {
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
 
+#ifdef NATIVE_APP
+    const char *state_dir = PS5SYNC_STATE_DIR;
+#else
     const char *env_dir = getenv("PS5SYNC_STATE_DIR");
     const char *state_dir = env_dir && env_dir[0] ? env_dir : PS5SYNC_STATE_DIR;
+#endif
     static app_t app;
     memset(&app, 0, sizeof(app));
 #ifdef NATIVE_APP
@@ -154,11 +164,8 @@ int main(int argc, char **argv) {
     }
     boot_mark(state_dir, "02 payload: elevation kernel tentee");
 #endif
-    if (app_init(&app, state_dir) != 0) {
-        boot_mark(state_dir, "03 ERREUR app_init");
-        fprintf(stderr, "ps5sync: initialisation impossible\n");
-        return 1;
-    }
+    /* app_init ne doit jamais faire sortir de main (retour = crash natif) */
+    (void)app_init(&app, state_dir);
     boot_mark(state_dir, "03 app_init OK");
     log_line("==================================================");
     log_line("%s v%s (Build %d)", PS5SYNC_NAME, PS5SYNC_VERSION, PS5SYNC_BUILD);
@@ -214,12 +221,13 @@ int main(int argc, char **argv) {
     if (have_attr) pthread_attr_setstacksize(&sync_attr, 512 * 1024);
     int sync_rc = pthread_create(&sync_tid, have_attr ? &sync_attr : NULL, sync_thread_main, &app);
     if (have_attr) pthread_attr_destroy(&sync_attr);
-    if (sync_rc != 0) {
-        log_line("main: Fatal: impossible de demarrer le thread de sync");
-        boot_mark(state_dir, "07 ERREUR pthread_create sync");
-        return 1;
+    int sync_started = (sync_rc == 0);
+    if (!sync_started) {
+        log_line("main: WARNING impossible de demarrer le thread de sync");
+        boot_mark(state_dir, "07 ERREUR pthread_create sync (continue sans sync)");
+    } else {
+        boot_mark(state_dir, "07 boucle principale active");
     }
-    boot_mark(state_dir, "07 boucle principale active");
 
     ps5_notify("%s v%s actif — Web UI: port %d", PS5SYNC_NAME, PS5SYNC_VERSION, app.port);
     log_line("main: pret. Dashboard http://<IP_PS5>:%d/", app.port);
@@ -237,12 +245,20 @@ int main(int argc, char **argv) {
 
     log_line("main: arret en cours...");
     app_request_stop(&app);
-    pthread_join(sync_tid, NULL);
+    if (sync_started) pthread_join(sync_tid, NULL);
     web_cleanup();
     http_global_shutdown();
     unlink(app.pid_path);
     app_free(&app);
     log_line("main: termine");
     log_close();
+#ifdef NATIVE_APP
+    /* Ne jamais retourner de main dans une app native PS5. */
+    {
+        extern int sceSystemServiceLoadExec(const char *, const char **);
+        (void)sceSystemServiceLoadExec("exit", NULL);
+    }
+    for (;;) sleep(1);
+#endif
     return 0;
 }
