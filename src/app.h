@@ -7,6 +7,65 @@
 #include "sync.h"
 #include <pthread.h>
 
+#define DASH_MAX_SAVES 8
+#define DASH_MAX_REMOTES 4
+#define DASH_MAX_CONFLICTS 4
+
+typedef struct {
+    char title_id[16];
+    char name[160];
+    char app_ver[32];
+    char source[64];
+    char state[24];
+    uint64_t size;
+    int files;
+} dash_save_t;
+
+typedef struct {
+    char name[48];
+    char type[16];
+    char error[160];
+    int ok;
+} dash_remote_t;
+
+typedef struct {
+    char title_id[16];
+    char name[160];
+    char source[64];
+    char policy[24];
+} dash_conflict_t;
+
+typedef struct {
+    int ok;
+    int web_ok;
+    int http_ready;
+    int port;
+    int interval;
+    int retention;
+    char device_id[64];
+    char policy[24];
+    char last_error[256];
+    int pushed;
+    int pulled;
+    int up_to_date;
+    int conflicts;
+    int unresolved_conflicts;
+    int errors;
+    int warnings;
+    int versions_count;
+    int local_only_count;
+    long long last_sync;
+    long long last_attempt;
+    int n_saves;
+    dash_save_t saves[DASH_MAX_SAVES];
+    int n_remotes;
+    dash_remote_t remotes[DASH_MAX_REMOTES];
+    int n_conflicts;
+    dash_conflict_t conflict_list[DASH_MAX_CONFLICTS];
+    char last_log[256];
+    long long last_log_ts;
+} dashboard_snapshot_t;
+
 typedef struct {
     char state_dir[PS5SYNC_PATH_MAX];
     char config_path[PS5SYNC_PATH_MAX];
@@ -22,6 +81,7 @@ typedef struct {
     pthread_cond_t req_cond;
     pthread_mutex_t cache_mutex;
     char *status_json;
+    dashboard_snapshot_t snapshot;
 
     int running;
     int req_sync;
@@ -47,5 +107,6 @@ void app_refresh_cache_locked(app_t *app);
 char *app_copy_status_json(app_t *app);
 int app_request_sync(app_t *app);
 void app_request_stop(app_t *app);
+int app_get_snapshot(app_t *app, dashboard_snapshot_t *out);
 
 #endif

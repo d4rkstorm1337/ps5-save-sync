@@ -12,6 +12,8 @@
  │   │    └─ http.c : SceHttp2+SceSsl sur PS5 / client HTTP hote tests  │
  │   └─ sync.c   : 3-way sync, conflits, push/pull, restore, gc         │
  │  web.c      : dashboard embarqué + API JSON (port 8096)              │
+ │  dashboard.cpp (app native) : dashboard TV VideoOut 1920x1080        │
+ │    └─ lit app_get_snapshot() (cache JSON/état protégé) en boucle      │
  └──────────────────────────────────────────────────────────────────────┘
         │ /data/ps5sync/repo (local)           │ réseau / dossier
         ▼                                      ▼

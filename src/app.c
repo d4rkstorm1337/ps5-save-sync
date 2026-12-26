@@ -181,11 +181,75 @@ void app_refresh_cache_locked(app_t *app) {
     }
     strlist_free(&titles);
     sb_printf(&out, ",\"versions_count\":%d,\"local_only_count\":%d}", version_count, app->state.n_local_only);
+    dashboard_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.ok = app->last_summary.ok;
+    snap.web_ok = app->web_ok;
+    snap.http_ready = app->http_ready;
+    snap.port = app->port;
+    snap.interval = app->cfg.interval;
+    snap.retention = app->cfg.retention;
+    snprintf(snap.device_id, sizeof(snap.device_id), "%s", app->cfg.device_id);
+    snprintf(snap.policy, sizeof(snap.policy), "%s", app->cfg.policy);
+    snprintf(snap.last_error, sizeof(snap.last_error), "%s", app->last_summary.last_error);
+    snap.pushed = app->last_summary.pushed;
+    snap.pulled = app->last_summary.pulled;
+    snap.up_to_date = app->last_summary.up_to_date;
+    snap.conflicts = app->last_summary.conflicts;
+    snap.unresolved_conflicts = app->last_summary.unresolved_conflicts;
+    snap.errors = app->last_summary.errors;
+    snap.warnings = app->last_summary.warnings;
+    snap.versions_count = version_count;
+    snap.local_only_count = app->state.n_local_only;
+    snap.last_sync = app->state.last_sync;
+    snap.last_attempt = app->last_attempt;
+    for (int i = 0; i < app->last_status.count && snap.n_saves < DASH_MAX_SAVES; i++) {
+        save_status_t *s = &app->last_status.items[i];
+        dash_save_t *d = &snap.saves[snap.n_saves++];
+        snprintf(d->title_id, sizeof(d->title_id), "%s", s->title_id);
+        snprintf(d->name, sizeof(d->name), "%s", s->name);
+        snprintf(d->app_ver, sizeof(d->app_ver), "%s", s->app_ver);
+        snprintf(d->source, sizeof(d->source), "%s", s->source);
+        snprintf(d->state, sizeof(d->state), "%s", s->state);
+        d->size = s->size;
+        d->files = s->files;
+    }
+    for (int i = 0; i < app->cfg.n_remotes && snap.n_remotes < DASH_MAX_REMOTES; i++) {
+        remote_cfg_t *r = &app->cfg.remotes[i];
+        dash_remote_t *d = &snap.remotes[snap.n_remotes++];
+        snprintf(d->name, sizeof(d->name), "%s", r->name);
+        snprintf(d->type, sizeof(d->type), "%s", remote_kind_name(r->kind));
+        snprintf(d->error, sizeof(d->error), "%s", r->last_error);
+        d->ok = r->last_ok;
+    }
+    for (int i = 0; i < app->state.n_conflicts && snap.n_conflicts < DASH_MAX_CONFLICTS; i++) {
+        conflict_entry_t *c = &app->state.conflicts[i];
+        dash_conflict_t *d = &snap.conflict_list[snap.n_conflicts++];
+        char namebuf[160];
+        const char *tname = find_title_name(app, c->title_id, c->local_snapshot_id, namebuf, sizeof(namebuf));
+        snprintf(d->title_id, sizeof(d->title_id), "%s", c->title_id);
+        snprintf(d->name, sizeof(d->name), "%s", tname);
+        snprintf(d->source, sizeof(d->source), "%s", c->source);
+        snprintf(d->policy, sizeof(d->policy), "%s", c->policy);
+    }
+    if (app->state.n_logs > 0) {
+        log_entry_t *l = &app->state.logs[app->state.n_logs - 1];
+        snap.last_log_ts = l->ts;
+        snprintf(snap.last_log, sizeof(snap.last_log), "%s", l->detail[0] ? l->detail : l->action);
+    }
     pthread_mutex_lock(&app->cache_mutex);
     free(app->status_json);
     app->status_json = xstrdup(out.data ? out.data : "{}");
+    app->snapshot = snap;
     pthread_mutex_unlock(&app->cache_mutex);
     sb_free(&out);
+}
+
+int app_get_snapshot(app_t *app, dashboard_snapshot_t *out) {
+    pthread_mutex_lock(&app->cache_mutex);
+    *out = app->snapshot;
+    pthread_mutex_unlock(&app->cache_mutex);
+    return 0;
 }
 
 char *app_copy_status_json(app_t *app) {

@@ -46,6 +46,11 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
     sync (pas d'écrasement silencieux par la tête distante).
 - **Rétention / purge** : `gc` local et distant avec **tombstones** `pruned/<id>.manifest` pour que
   les autres appareils ne re-poussent pas les versions purgées.
+- **Dashboard TV natif sur la PS5 (application native 4.xx)** : thread VideoOut dédié
+  (`dashboard.cpp` + `demo_renderer.cpp`) qui affiche en 1920x1080 l'état de la synchro
+  (push/pull/à jour/conflits/erreurs), la dernière synchro, la politique, l'URL du dashboard web,
+  l'état des remotes, les sauvegardes CUSA/PPSA (nom, APP_VER, taille, fichiers, source, état
+  `À JOUR`/`EN ATTENTE`/`CONFLIT`/`ERREUR`) et les conflits à trancher — en plus du web UI.
 - **Dashboard web embarqué** (aucune dépendance externe, HTML/CSS/JS dans l'ELF) :
   - état des remotes, dernier bilan push/pull/conflits/erreurs ;
   - cartes de sauvegardes CUSA/PPSA, état (`synced`, `pending`, `conflict`, `error`) ;
@@ -95,9 +100,15 @@ dist/SHA256SUMS-4xx.txt
 
 Le build FPKG utilise le boilerplate natif PS5 (tools/tooling/runtime GPL-3.0-or-later,
 helper Lapy MIT) : `./build-native.sh` compile l'application native (`NATIVE_APP PS5_FW4XX`)
-avec `eboot.bin`, `sce_module/libc.prx` et `lapy.elf`, puis `ps5-pkgkit` fabrique et vérifie
-le `.pkg` 4.00. Le premier build télécharge les dépendances épinglées dans `native-app/deps.json`
-(cache local `.deps/`, ignoré par Git) ; le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
+avec `eboot.bin`, `sce_module/libc.prx`, `lapy.elf`, le dashboard TV VideoOut et
+`dashboard.cpp`, puis `ps5-pkgkit` fabrique et vérifie le `.pkg` 4.00. Le premier build télécharge
+les dépendances épinglées dans `native-app/deps.json` (cache local `.deps/`, ignoré par Git) ;
+le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
+
+> **Correctif lancement 4.xx (CE-100022-5)** : le FPKG est construit avec le layout **Kraken par
+> défaut**, **sans `--stored`**. L'ancien layout plat (`--stored`) produit l'erreur
+> `CE-100022-5` (`SCE_KERNEL_ERROR_EINVA`) au lancement sur 4.xx — même cause et même correctif
+> que pour `ps5-input-bridge` : suppression de l'option `--stored` dans `build-fpkg.sh`.
 
 Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync .`).
 
@@ -111,9 +122,10 @@ Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync 
 
 L'application native apparaît sous le nom **PS5 Save Sync** (titre `PPSA99011`, FW requis 4.00).
 Elle utilise `/download0/ps5sync` comme dossier d'état (sandbox), demande l'élévation fichiers
-via le helper Lapy `lapy.elf` embarqué (comme input-bridge), puis expose le dashboard sur
+via le helper Lapy `lapy.elf` embarqué (comme input-bridge), affiche son **dashboard TV natif**
+(thread VideoOut en 1920x1080) pendant que le serveur web tourne sur
 `http://<IP_PS5>:8096/`. Sans élévation disponible, l'app reste en sandbox `/download0`
-(config/dashboard fonctionnels, mais accès aux sauvegardes `/user/home` limité).
+(config/dashboards fonctionnels, mais accès aux sauvegardes `/user/home` limité).
 
 ---
 

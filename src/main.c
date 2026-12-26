@@ -187,6 +187,14 @@ int main(int argc, char **argv) {
     app_refresh_cache_locked(&app);
     pthread_mutex_unlock(&app.mutex);
 
+#ifdef NATIVE_APP
+    {
+        extern int dashboard_start(void *app_ptr);
+        if (dashboard_start(&app)) log_line("main: dashboard TV natif demarre");
+        else log_line("main: WARNING dashboard TV natif indisponible");
+    }
+#endif
+
     pthread_t sync_tid;
     if (pthread_create(&sync_tid, NULL, sync_thread_main, &app) != 0) {
         log_line("main: Fatal: impossible de demarrer le thread de sync");
