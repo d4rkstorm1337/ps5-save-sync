@@ -101,7 +101,7 @@ int http_request(const char *method, const char *url, const http_header_t *heade
     }
     resp->status = status;
     if (strcasecmp(method, "HEAD") != 0) {
-        unsigned char buf[16384];
+        unsigned char buf[8192];
         for (;;) {
             int n = sceHttp2ReadData(req, buf, sizeof(buf));
             if (n > 0) bytebuf_append(&resp->body, buf, (size_t)n);
@@ -289,7 +289,7 @@ int http_request(const char *method, const char *url, const http_header_t *heade
     }
     sb_free(&req);
     bytebuf_t raw; bytebuf_init(&raw);
-    unsigned char buf[16384];
+    unsigned char buf[8192];
     for (;;) {
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n > 0) bytebuf_append(&raw, buf, (size_t)n);

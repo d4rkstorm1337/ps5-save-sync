@@ -106,7 +106,7 @@ int sha256_file_hex(const char *path, char out[65]) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     sha256_ctx_t ctx; sha256_init(&ctx);
-    unsigned char buf[65536]; size_t n;
+    unsigned char buf[8192]; size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) sha256_update(&ctx, buf, n);
     int err = ferror(f);
     fclose(f);

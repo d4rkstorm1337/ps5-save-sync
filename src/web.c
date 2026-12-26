@@ -279,12 +279,14 @@ static void handle_get_config(int fd) {
 }
 
 static void handle_post_config(int fd, const char *body, size_t body_len) {
-    app_config_t tmp;
+    app_config_t *tmp = xcalloc(1, sizeof(*tmp));
     char err[256] = "";
-    if (config_parse_text(body, &tmp, err, sizeof(err)) != 0) {
+    if (config_parse_text(body, tmp, err, sizeof(err)) != 0) {
+        free(tmp);
         send_error_json(fd, 400, "Bad Request", err);
         return;
     }
+    free(tmp);
     pthread_mutex_lock(&g_app->mutex);
     int wr = write_file_atomic(g_app->config_path, body, body_len, 0600);
     if (wr == 0) {

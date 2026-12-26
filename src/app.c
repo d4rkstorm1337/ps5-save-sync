@@ -53,25 +53,27 @@ void app_free(app_t *app) {
 }
 
 int app_reload_config_locked(app_t *app) {
-    app_config_t fresh;
-    if (config_load(app->config_path, &fresh) != 0) {
+    app_config_t *fresh = xcalloc(1, sizeof(*fresh));
+    if (config_load(app->config_path, fresh) != 0) {
+        free(fresh);
         log_line("app: config invalide, conservation de la configuration precedente");
         return -1;
     }
     /* conserve l'etat runtime des remotes de meme nom */
-    for (int i = 0; i < fresh.n_remotes; i++) {
+    for (int i = 0; i < fresh->n_remotes; i++) {
         for (int j = 0; j < app->cfg.n_remotes; j++) {
-            if (strcmp(fresh.remotes[i].name, app->cfg.remotes[j].name) == 0 &&
-                fresh.remotes[i].kind == app->cfg.remotes[j].kind) {
-                fresh.remotes[i].last_ok = app->cfg.remotes[j].last_ok;
-                fresh.remotes[i].last_sync = app->cfg.remotes[j].last_sync;
-                snprintf(fresh.remotes[i].last_error, sizeof(fresh.remotes[i].last_error),
+            if (strcmp(fresh->remotes[i].name, app->cfg.remotes[j].name) == 0 &&
+                fresh->remotes[i].kind == app->cfg.remotes[j].kind) {
+                fresh->remotes[i].last_ok = app->cfg.remotes[j].last_ok;
+                fresh->remotes[i].last_sync = app->cfg.remotes[j].last_sync;
+                snprintf(fresh->remotes[i].last_error, sizeof(fresh->remotes[i].last_error),
                          "%s", app->cfg.remotes[j].last_error);
                 break;
             }
         }
     }
-    app->cfg = fresh;
+    app->cfg = *fresh;
+    free(fresh);
     return 0;
 }
 

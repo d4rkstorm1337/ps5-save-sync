@@ -421,7 +421,7 @@ int repo_put_object_file(repo_t *repo, const char *src_path, const char *expecte
         if (!in) return -1;
         FILE *out = fopen(tmp, "wb");
         if (!out) { fclose(in); return -1; }
-        unsigned char buf[65536]; size_t n; int err = 0;
+        unsigned char buf[8192]; size_t n; int err = 0;
         sha256_ctx_t ctx; sha256_init(&ctx);
         while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
             sha256_update(&ctx, buf, n);
@@ -460,7 +460,7 @@ int repo_export_object_to_file(repo_t *repo, const char *sha, const char *dest, 
     snprintf(tmp, sizeof(tmp), "%s.part.%d.%ld", dest, (int)getpid(), (long)(now_ms() + (long)(ctr++)));
     FILE *out = fopen(tmp, "wb");
     if (!out) { fclose(in); return -1; }
-    unsigned char buf[65536]; size_t n; int err = 0;
+    unsigned char buf[8192]; size_t n; int err = 0;
     sha256_ctx_t ctx; sha256_init(&ctx);
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
         sha256_update(&ctx, buf, n);

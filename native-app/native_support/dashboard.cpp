@@ -376,7 +376,12 @@ extern "C" int dashboard_start(void *app_ptr)
 {
     g_app = static_cast<app_t *>(app_ptr);
     pthread_t thread;
-    if (pthread_create(&thread, nullptr, dashboard_thread, nullptr) != 0)
+    pthread_attr_t attr;
+    int have_attr = (pthread_attr_init(&attr) == 0);
+    if (have_attr) pthread_attr_setstacksize(&attr, 512 * 1024);
+    int rc = pthread_create(&thread, have_attr ? &attr : nullptr, dashboard_thread, nullptr);
+    if (have_attr) pthread_attr_destroy(&attr);
+    if (rc != 0)
         return 0;
     pthread_detach(thread);
     return 1;

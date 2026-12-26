@@ -209,7 +209,12 @@ int main(int argc, char **argv) {
 #endif
 
     pthread_t sync_tid;
-    if (pthread_create(&sync_tid, NULL, sync_thread_main, &app) != 0) {
+    pthread_attr_t sync_attr;
+    int have_attr = (pthread_attr_init(&sync_attr) == 0);
+    if (have_attr) pthread_attr_setstacksize(&sync_attr, 512 * 1024);
+    int sync_rc = pthread_create(&sync_tid, have_attr ? &sync_attr : NULL, sync_thread_main, &app);
+    if (have_attr) pthread_attr_destroy(&sync_attr);
+    if (sync_rc != 0) {
         log_line("main: Fatal: impossible de demarrer le thread de sync");
         boot_mark(state_dir, "07 ERREUR pthread_create sync");
         return 1;

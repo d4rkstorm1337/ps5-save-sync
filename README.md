@@ -118,9 +118,12 @@ le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
 > `localtime` sérialisé, le matching de fichiers est fait en C interne, le HTTP passe par des
 > sockets POSIX + `sceNetResolver`, et les libs NEEDED de l'`eboot.bin` sont désormais les mêmes
 > que l'app native input-bridge (`libSceLibcInternal`, `libkernel`, `libSceNet`,
-> `libSceSystemService`, `libSceVideoOut`). Un journal de démarrage `/download0/ps5sync/boot.log`
-> trace chaque étape (`01 native...` → `07 boucle principale active`) pour diagnostiquer sur la
-> console.
+> `libSceSystemService`, `libSceVideoOut`). Les gros buffers locaux (SHA-256/copies 64 Ko) et
+> grosses structures sur pile (`app_config_t`, `syncc_t` ~28-30 Ko) ont été passés en tas /
+> réduits à 8 Ko, et les threads sync/TV reçoivent une pile explicite de 512 Ko (stack overflow
+> dans le thread de synchro au premier scan de sauvegarde). Un journal de démarrage
+> `/download0/ps5sync/boot.log` trace chaque étape (`01 native...` → `07 boucle principale
+> active`) pour diagnostiquer sur la console.
 
 Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync .`).
 

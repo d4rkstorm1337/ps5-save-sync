@@ -348,7 +348,7 @@ int read_file(const char *path, bytebuf_t *out) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     bytebuf_clear(out);
-    unsigned char buf[65536];
+    unsigned char buf[8192];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) bytebuf_append(out, buf, n);
     int err = ferror(f);
@@ -380,7 +380,7 @@ int copy_file_atomic(const char *src, const char *dst) {
     snprintf(tmp, sizeof(tmp), "%s.tmp.%d.%ld", dst, (int)getpid(), (long)now_ms());
     FILE *out = fopen(tmp, "wb");
     if (!out) { fclose(in); return -1; }
-    unsigned char buf[65536];
+    unsigned char buf[8192];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
         if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); unlink(tmp); return -1; }

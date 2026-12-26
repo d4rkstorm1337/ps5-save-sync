@@ -672,13 +672,14 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     memset(summary, 0, sizeof(*summary));
     summary->ok = 1;
     save_status_list_init(status_out);
-    syncc_t ctx;
-    ctx_init(&ctx, repo, state, cfg, summary);
-    pull_manifests(&ctx);
-    if (ctx.n_remotes > 0 && !remotes_any_ok(&ctx)) {
-        summary_error(&ctx, "aucun remote joignable — synchronisation reportee");
+    syncc_t *ctx = xcalloc(1, sizeof(*ctx));
+    ctx_init(ctx, repo, state, cfg, summary);
+    pull_manifests(ctx);
+    if (ctx->n_remotes > 0 && !remotes_any_ok(ctx)) {
+        summary_error(ctx, "aucun remote joignable — synchronisation reportee");
         summary->ok = 0;
-        ctx_free(&ctx);
+        ctx_free(ctx);
+    free(ctx);
         return -1;
     }
 
@@ -689,7 +690,7 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     strlist_init(&local_titles);
     for (int si = 0; si < sources.count; si++) {
         if (source_scan(&sources.items[si], &found[si]) != 0) {
-            summary_warn(&ctx, "scan de la source %s impossible", sources.items[si].id);
+            summary_warn(ctx, "scan de la source %s impossible", sources.items[si].id);
         }
         for (int t = 0; t < found[si].count; t++) {
             if (!strlist_contains(&local_titles, found[si].items[t].title_id))
@@ -698,13 +699,13 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     }
     for (int si = 0; si < sources.count; si++) {
         for (int t = 0; t < found[si].count; t++) {
-            sync_one(&ctx, &sources.items[si], &found[si].items[t], status_out);
+            sync_one(ctx, &sources.items[si], &found[si].items[t], status_out);
         }
     }
 
     /* titres presents uniquement a distance */
-    for (int i = 0; i < ctx.remote_titles.count; i++) {
-        const char *title = ctx.remote_titles.items[i];
+    for (int i = 0; i < ctx->remote_titles.count; i++) {
+        const char *title = ctx->remote_titles.items[i];
         if (strlist_contains(&local_titles, title)) continue;
         /* Une base existante pour ce titre signifie que le dossier a ete supprime
          * volontairement sur cet appareil : on ne le reinstalle pas. */
@@ -718,11 +719,11 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
         }
         manifest_t head;
         manifest_init(&head);
-        if (head_for(&ctx, title, &head) != 0) { manifest_free(&head); continue; }
+        if (head_for(ctx, title, &head) != 0) { manifest_free(&head); continue; }
         if (cfg->read_only || sources.count == 0) {
             char err[256] = "";
             sync_ensure_objects(repo, cfg, &head, err, sizeof(err));
-            summary_warn(&ctx, "nouveau titre distant %s : source non inscriptible", title);
+            summary_warn(ctx, "nouveau titre distant %s : source non inscriptible", title);
             save_status_t s;
             memset(&s, 0, sizeof(s));
             snprintf(s.title_id, sizeof(s.title_id), "%s", title);
@@ -758,12 +759,12 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
             s.updated_at = head.created_at;
             save_status_list_add(status_out, &s);
         } else {
-            summary_error(&ctx, "installation de %s impossible : %s", title, err);
+            summary_error(ctx, "installation de %s impossible : %s", title, err);
         }
         manifest_free(&head);
     }
 
-    push_missing(&ctx);
+    push_missing(ctx);
     state_set_last_sync(state, now_sec());
     state_add_logf(state, "sync", "", "", "push=%d pull=%d conflits=%d non_resolus=%d erreurs=%d",
                    summary->pushed, summary->pulled, summary->conflicts,
@@ -777,7 +778,8 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     free(found);
     strlist_free(&local_titles);
     source_list_free(&sources);
-    ctx_free(&ctx);
+    ctx_free(ctx);
+    free(ctx);
     return summary->ok ? 0 : -1;
 }
 
@@ -837,25 +839,27 @@ int sync_resolve(repo_t *repo, state_t *state, app_config_t *cfg,
         snprintf(result, resultsz, "titre %s introuvable dans les sources locales", title);
         return -1;
     }
-    syncc_t ctx;
+    syncc_t *ctx = xcalloc(1, sizeof(*ctx));
     sync_summary_t dummy;
     memset(&dummy, 0, sizeof(dummy));
-    ctx_init(&ctx, repo, state, cfg, &dummy);
-    pull_manifests(&ctx);
-    if (ctx.n_remotes > 0 && !remotes_any_ok(&ctx)) {
+    ctx_init(ctx, repo, state, cfg, &dummy);
+    pull_manifests(ctx);
+    if (ctx->n_remotes > 0 && !remotes_any_ok(ctx)) {
         snprintf(result, resultsz, "remotes injoignables");
-        ctx_free(&ctx);
+        ctx_free(ctx);
+    free(ctx);
         return -1;
     }
     tree_t tree;
     if (tree_build(found.dir, &tree) != 0) {
         snprintf(result, resultsz, "scan de %s impossible", title);
-        ctx_free(&ctx);
+        ctx_free(ctx);
+    free(ctx);
         return -1;
     }
     manifest_t head;
     manifest_init(&head);
-    int have_head = (head_for(&ctx, title, &head) == 0);
+    int have_head = (head_for(ctx, title, &head) == 0);
     int rc = -1;
     if (strcmp(keep, "local") == 0) {
         const char *base_id = state_get_base(state, src.id, title);
@@ -863,14 +867,14 @@ int sync_resolve(repo_t *repo, state_t *state, app_config_t *cfg,
         manifest_t snap;
         manifest_init(&snap);
         char err[256] = "";
-        if (create_or_reuse_snapshot(&ctx, &src, &found, &tree, parent, "conflict-resolved-local",
+        if (create_or_reuse_snapshot(ctx, &src, &found, &tree, parent, "conflict-resolved-local",
                                      1, &snap, err, sizeof(err)) != 0) {
             snprintf(result, resultsz, "snapshot impossible : %s", err);
         } else {
             state_unmark_local_only(state, snap.snapshot_id);
             int ok_count = 0;
-            push_snapshot(&ctx, &snap, &ok_count);
-            if (ctx.n_remotes > 0 && ok_count == 0) {
+            push_snapshot(ctx, &snap, &ok_count);
+            if (ctx->n_remotes > 0 && ok_count == 0) {
                 state_mark_local_only(state, snap.snapshot_id, "conflict-resolved-local");
                 snprintf(result, resultsz, "push impossible vers les remotes");
             } else {
@@ -904,7 +908,7 @@ int sync_resolve(repo_t *repo, state_t *state, app_config_t *cfg,
             if (strcmp(tree.tree_hash, target.tree_hash) != 0) {
                 manifest_t loser;
                 manifest_init(&loser);
-                if (create_or_reuse_snapshot(&ctx, &src, &found, &tree, target.snapshot_id,
+                if (create_or_reuse_snapshot(ctx, &src, &found, &tree, target.snapshot_id,
                                              "conflict-local-loser", 1, &loser, err, sizeof(err)) == 0) {
                     state_mark_local_only(state, loser.snapshot_id, "version locale perdante");
                 }
@@ -925,7 +929,8 @@ int sync_resolve(repo_t *repo, state_t *state, app_config_t *cfg,
     }
     manifest_free(&head);
     tree_free(&tree);
-    ctx_free(&ctx);
+    ctx_free(ctx);
+    free(ctx);
     return rc;
 }
 
