@@ -1,0 +1,5 @@
+build/
+src/dashboard_embed.h
+__pycache__/
+*.o
+*.log

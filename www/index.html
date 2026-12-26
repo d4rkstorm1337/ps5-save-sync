@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070a12">
+<title>PS5 Save Sync</title>
+<style>
+:root {
+  --bg: #070a12; --card: rgba(18,25,41,.78); --card2: rgba(12,18,32,.85);
+  --accent: #3b82f6; --accent2: #8b5cf6; --success: #10b981; --warning: #f59e0b; --danger: #ef4444;
+  --text: #f8fafc; --muted: #94a3b8; --border: rgba(255,255,255,.09);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background: radial-gradient(circle at 50% 0%, #152238 0%, var(--bg) 62%); color: var(--text);
+  min-height: 100vh; padding: clamp(12px, 3vw, 26px); }
+.container { max-width: 1180px; margin: 0 auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.brand h1 { font-size: clamp(22px, 4vw, 30px); font-weight: 800; letter-spacing: -.5px;
+  background: linear-gradient(135deg, #60a5fa, #a78bfa 60%, #f472b6); -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent; }
+.brand p { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.badge { padding: 5px 11px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .3px;
+  border: 1px solid var(--border); background: rgba(59,130,246,.11); color: #93c5fd; text-transform: uppercase; }
+.badge.ok { background: rgba(16,185,129,.12); color: #6ee7b7; border-color: rgba(16,185,129,.3); }
+.badge.warn { background: rgba(245,158,11,.13); color: #fcd34d; border-color: rgba(245,158,11,.35); }
+.badge.err { background: rgba(239,68,68,.13); color: #fca5a5; border-color: rgba(239,68,68,.35); }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
+button, .btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 9px 14px;
+  border-radius: 10px; font-size: 13px; font-weight: 650; cursor: pointer; transition: .15s; display: inline-flex;
+  align-items: center; justify-content: center; gap: 7px; min-height: 40px; text-decoration: none; }
+button:hover { border-color: rgba(255,255,255,.25); background: rgba(255,255,255,.07); }
+button:active { transform: scale(.97); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: transparent; }
+button.primary:hover { filter: brightness(1.12); }
+button.danger { color: #fca5a5; border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.1); }
+button.warn { color: #fcd34d; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.1); }
+button.small { min-height: 30px; padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.stat { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; backdrop-filter: blur(14px); }
+.stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; font-weight: 700; }
+.stat .value { font-size: 24px; font-weight: 800; margin-top: 5px; }
+.stat .sub { color: var(--muted); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section { margin-bottom: 20px; }
+.section-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
+.section-title h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .7px; color: #cbd5e1; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px; backdrop-filter: blur(16px); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+.save { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 15px; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(14px); transition: border-color .2s, transform .2s; }
+.save:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.2); }
+.save-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.save-title { font-size: 15px; font-weight: 750; line-height: 1.25; overflow-wrap: anywhere; }
+.tid { font-family: var(--mono); font-size: 12px; color: #93c5fd; margin-top: 3px; display: inline-flex; gap: 6px; align-items: center; }
+.tid.cusa { color: #f9a8d4; }
+.meta-row { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.chip { padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid var(--border); font-size: 11px; }
+.state-synced { color: #6ee7b7; border-color: rgba(16,185,129,.3); background: rgba(16,185,129,.1); }
+.state-conflict { color: #fca5a5; border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.12); }
+.state-pending { color: #fcd34d; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.12); }
+.save-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.conflict-card { border-color: rgba(239,68,68,.4); background: rgba(60,15,20,.55); }
+.conflict-card .save-title { color: #fecaca; }
+.conflicts-list { display: flex; flex-direction: column; gap: 12px; }
+.idpair { font-family: var(--mono); font-size: 11px; color: var(--muted); background: rgba(0,0,0,.25); padding: 7px 9px; border-radius: 8px; line-height: 1.55; word-break: break-all; }
+.remotes { display: flex; gap: 10px; flex-wrap: wrap; }
+.remote { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--card2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+.dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+.modal-bg { position: fixed; inset: 0; background: rgba(2,6,15,.78); backdrop-filter: blur(7px); display: none; align-items: flex-start; justify-content: center; padding: 18px; overflow-y: auto; z-index: 50; }
+.modal-bg.open { display: flex; }
+.modal { width: min(920px, 100%); background: #0c1322; border: 1px solid rgba(255,255,255,.14); border-radius: 18px; padding: 20px; margin: 12px auto; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.modal-head h3 { font-size: 18px; }
+.version { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: var(--card2); }
+.version-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.version-id { font-family: var(--mono); font-size: 12px; color: #93c5fd; }
+.version-meta { color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.55; }
+.version-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+.files-box { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.file-row { display: flex; align-items: center; gap: 9px; padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.04); font-size: 12px; }
+.file-row:last-child { border-bottom: 0; }
+.file-row input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.file-path { font-family: var(--mono); overflow-wrap: anywhere; flex: 1; }
+.file-size { color: var(--muted); white-space: nowrap; }
+.file-dl { color: #93c5fd; text-decoration: none; font-size: 11px; white-space: nowrap; }
+.files-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+label { font-size: 12px; color: #cbd5e1; }
+input[type=number], textarea, input[type=text] { background: rgba(0,0,0,.28); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; font-size: 13px; outline: none; }
+input:focus, textarea:focus { border-color: rgba(96,165,250,.65); }
+textarea { width: 100%; min-height: 360px; font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+pre.log { background: rgba(0,0,0,.32); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-family: var(--mono); font-size: 11px; line-height: 1.5; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #cbd5e1; }
+.hint { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(20px); background: #111c33; border: 1px solid rgba(96,165,250,.45); color: var(--text); padding: 11px 16px; border-radius: 12px; font-size: 13px; opacity: 0; pointer-events: none; transition: .25s; z-index: 100; max-width: min(640px, 92vw); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.err { border-color: rgba(239,68,68,.5); }
+.banner { border: 1px solid rgba(245,158,11,.4); background: rgba(245,158,11,.1); color: #fde68a; padding: 10px 13px; border-radius: 11px; font-size: 12px; margin-bottom: 14px; display: none; line-height: 1.5; }
+.banner.show { display: block; }
+@media (max-width: 600px) { .stat .value { font-size: 20px; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <h1>PS5 Save Sync</h1>
+      <p>Ton PS Plus Cloud local — PC / NAS / cloud perso, versionné et sans conflit</p>
+    </div>
+    <div class="badges">
+      <span class="badge" id="b-device">PS5</span>
+      <span class="badge" id="b-ver">v1.0.0</span>
+      <span class="badge" id="b-auto">Auto-sync</span>
+      <span class="badge" id="b-policy">keep-both</span>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <button class="primary" id="btn-sync" onclick="syncNow()">⟳ Synchroniser maintenant</button>
+    <button onclick="refreshAll()">↻ Rafraîchir</button>
+    <button onclick="openConfig()">⚙ Configuration</button>
+    <button onclick="openGc()">🧹 Purger les anciennes versions</button>
+  </div>
+
+  <div class="banner" id="error-banner"></div>
+
+  <div class="stats">
+    <div class="stat"><div class="label">Sauvegardes</div><div class="value" id="s-saves">–</div><div class="sub" id="s-saves-sub">CUSA / PPSA</div></div>
+    <div class="stat"><div class="label">Versions</div><div class="value" id="s-versions">–</div><div class="sub" id="s-lo">0 local-only</div></div>
+    <div class="stat"><div class="label">Conflits</div><div class="value" id="s-conflicts">–</div><div class="sub">résolution manuelle / auto</div></div>
+    <div class="stat"><div class="label">Dernière synchro</div><div class="value" id="s-last" style="font-size:15px">–</div><div class="sub" id="s-last-sub">–</div></div>
+    <div class="stat"><div class="label">Dernier bilan</div><div class="value" id="s-pushpull" style="font-size:15px">–</div><div class="sub" id="s-pushpull-sub">–</div></div>
+  </div>
+
+  <div class="section" id="conflicts-section" style="display:none">
+    <div class="section-title"><h2>⚠ Conflits à trancher</h2><span class="hint">La version locale reste intacte tant que tu n'as pas choisi.</span></div>
+    <div class="conflicts-list" id="conflicts-list"></div>
+  </div>
+
+  <div class="section" id="remotes-section" style="display:none">
+    <div class="section-title"><h2>Destinations</h2><span class="hint" id="saves-root"></span></div>
+    <div class="panel"><div class="remotes" id="remotes-list"></div></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><h2>Sauvegardes de la console</h2><span class="hint" id="scan-hint"></span></div>
+    <div class="grid" id="saves-grid"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><h2>Journal</h2><button class="small" onclick="loadLog()">Rafraîchir le journal</button></div>
+    <pre class="log" id="log-box">Chargement…</pre>
+  </div>
+</div>
+
+<!-- Modal versions / restauration -->
+<div class="modal-bg" id="modal-versions">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3 id="v-title">Versions</h3><div class="hint" id="v-sub"></div></div>
+      <button class="small" onclick="closeModal('modal-versions')">✕ Fermer</button>
+    </div>
+    <div class="hint" style="margin-bottom:12px">⚠ Ferme le jeu avant de restaurer dans la sauvegarde PS5. La restauration dans la console crée une nouvelle version au prochain sync ; rien n'est perdu grâce à l'historique.</div>
+    <div id="versions-list"></div>
+  </div>
+</div>
+
+<!-- Modal config -->
+<div class="modal-bg" id="modal-config">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3>Configuration</h3><div class="hint">Relue à chaque cycle de synchro (le port web nécessite un redémarrage du payload).</div></div>
+      <button class="small" onclick="closeModal('modal-config')">✕ Fermer</button>
+    </div>
+    <textarea id="config-text" spellcheck="false"></textarea>
+    <div class="files-toolbar" style="justify-content:space-between">
+      <div class="row">
+        <button class="primary" onclick="saveConfig()">💾 Enregistrer la configuration</button>
+        <button onclick="loadConfig()">Recharger</button>
+      </div>
+      <span class="hint">[remote:nom] · type=folder | webdav | s3</span>
+    </div>
+    <div class="hint" style="margin-top:10px">
+      <b>folder</b> : <code>path=/chemin</code> (NAS monté / dossier local) · <b>webdav</b> : <code>url=https://cloud/remote.php/dav/files/moi</code>, <code>username</code>, <code>password</code>, <code>prefix=ps5sync</code> · <b>s3</b> : <code>endpoint</code>, <code>bucket</code>, <code>access_key</code>, <code>secret_key</code>, <code>region</code>, <code>prefix=ps5sync</code>.
+      Sur PS5, le HTTPS est géré par SceHttp2 (certificats système).
+    </div>
+  </div>
+</div>
+
+<!-- Modal gc -->
+<div class="modal-bg" id="modal-gc">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-head"><h3>Rétention des versions</h3><button class="small" onclick="closeModal('modal-gc')">✕ Fermer</button></div>
+    <div class="hint" style="margin-bottom:12px">Conserve les N versions les plus récentes par jeu (les bases de synchro sont protégées). La purge distante utilise des tombstones pour empêcher les autres appareils de renvoyer les anciennes versions.</div>
+    <div class="row" style="margin-bottom:12px">
+      <label>Versions à garder <input type="number" id="gc-keep" min="0" value="30" style="width:90px"></label>
+      <label><input type="checkbox" id="gc-remote"> Purger aussi les remotes</label>
+    </div>
+    <div class="row">
+      <button onclick="runGc(false)">Simulation</button>
+      <button class="danger" onclick="runGc(true)">Appliquer la purge</button>
+    </div>
+    <pre class="log" id="gc-result" style="margin-top:12px;display:none"></pre>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let STATE = null;
+let CURRENT_TITLE = null;
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function toast(msg, isErr) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.className = 'toast'; }, 4200);
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  let data = null;
+  const ct = r.headers.get('content-type') || '';
+  if (ct.includes('json')) data = await r.json();
+  else data = await r.text();
+  if (!r.ok) throw new Error((data && data.error) || (typeof data === 'string' ? data : ('HTTP ' + r.status)));
+  return data;
+}
+function fmtSize(n) {
+  n = Number(n || 0);
+  const u = ['o','Ko','Mo','Go','To'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
+}
+function fmtDate(ts) {
+  if (!ts) return 'jamais';
+  const d = new Date(Number(ts) * 1000);
+  return d.toLocaleString();
+}
+function fmtIso(iso) {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString();
+}
+function stateClass(st) {
+  if (st === 'synced') return 'state-synced';
+  if (st === 'conflict' || st === 'error') return 'state-conflict';
+  return 'state-pending';
+}
+function stateLabel(st) {
+  return ({synced:'à jour', conflict:'conflit', pending:'en attente', error:'erreur'})[st] || st || '–';
+}
+
+async function refreshStatus() {
+  try {
+    STATE = await api('/api/status');
+    render();
+  } catch (e) {
+    document.getElementById('error-banner').textContent = 'Console injoignable : ' + e.message;
+    document.getElementById('error-banner').classList.add('show');
+  }
+}
+async function refreshAll() {
+  await refreshStatus();
+  await loadLog();
+}
+
+function render() {
+  const s = STATE;
+  if (!s) return;
+  document.getElementById('b-device').textContent = s.device_id || 'ps5';
+  document.getElementById('b-ver').textContent = 'v' + s.version;
+  const auto = document.getElementById('b-auto');
+  auto.textContent = 'Auto-sync ' + s.interval + 's';
+  auto.className = 'badge ok';
+  document.getElementById('b-policy').textContent = s.policy;
+  document.getElementById('s-saves').textContent = s.saves.length;
+  document.getElementById('s-saves-sub').textContent = s.saves_root;
+  document.getElementById('s-versions').textContent = s.versions_count;
+  document.getElementById('s-lo').textContent = s.local_only_count + ' version(s) local-only';
+  document.getElementById('s-conflicts').textContent = s.conflicts.length;
+  document.getElementById('s-last').textContent = fmtDate(s.last_sync);
+  document.getElementById('s-last-sub').textContent = 'succès=' + (s.summary.ok ? 'oui' : 'non');
+  document.getElementById('s-pushpull').textContent = '↑' + s.summary.pushed + ' ↓' + s.summary.pulled;
+  document.getElementById('s-pushpull-sub').textContent = s.summary.up_to_date + ' à jour · ' + s.summary.errors + ' erreur(s)';
+
+  const banner = document.getElementById('error-banner');
+  let msg = '';
+  if (s.summary.errors > 0) msg += 'Dernière synchro : ' + s.summary.errors + ' erreur(s). ' + (s.summary.last_error || '');
+  if (s.remotes.some(r => !r.ok)) msg += (msg ? ' ' : '') + 'Remote(s) en erreur : ' + s.remotes.filter(r => !r.ok).map(r => r.name + ' (' + (r.error || 'injoignable') + ')').join(', ');
+  if (s.read_only) msg += (msg ? ' ' : '') + 'Source en lecture seule activée.';
+  banner.textContent = msg;
+  banner.classList.toggle('show', !!msg);
+
+  // remotes
+  const rsec = document.getElementById('remotes-section');
+  rsec.style.display = s.remotes.length ? '' : 'none';
+  document.getElementById('saves-root').textContent = 'Dossier saves : ' + s.saves_root;
+  document.getElementById('remotes-list').innerHTML = s.remotes.map(r =>
+    `<div class="remote" title="${esc(r.error || '')}"><span class="dot ${r.ok ? 'ok' : 'err'}"></span>
+      <b>${esc(r.name)}</b><span class="hint">${esc(r.type)}</span>
+      <span class="hint">${r.last_sync ? fmtDate(r.last_sync) : 'jamais'}</span></div>`).join('');
+
+  // conflits
+  const csec = document.getElementById('conflicts-section');
+  csec.style.display = s.conflicts.length ? '' : 'none';
+  document.getElementById('conflicts-list').innerHTML = s.conflicts.map(c => `
+    <div class="panel conflict-card">
+      <div class="save-head">
+        <div><div class="save-title">${esc(c.name)} <span class="tid">${esc(c.title_id)}</span></div>
+        <div class="hint">Source ${esc(c.source)} · politique ${esc(c.policy)} · détecté ${fmtDate(c.created_at)}</div></div>
+        <span class="chip state-conflict">manuel</span>
+      </div>
+      <div class="idpair">local  : ${esc(c.local_snapshot)}<br>distant: ${esc(c.remote_snapshot)}</div>
+      <div class="save-actions">
+        <button class="primary small" onclick="resolveConflict('${esc(c.title_id)}','local','${esc(c.source)}')">Garder la version locale</button>
+        <button class="warn small" onclick="resolveConflict('${esc(c.title_id)}','remote','${esc(c.source)}')">Appliquer la version distante</button>
+      </div>
+    </div>`).join('');
+
+  // sauvegardes
+  const grid = document.getElementById('saves-grid');
+  if (!s.saves.length) {
+    grid.innerHTML = '<div class="panel hint">Aucune sauvegarde CUSA/PPSA détectée pour le moment. Lance la synchro ou vérifie <code>saves_root</code> dans la configuration.</div>';
+  } else {
+    grid.innerHTML = s.saves.map(g => `
+      <div class="save">
+        <div class="save-head">
+          <div>
+            <div class="save-title">${esc(g.name)}</div>
+            <div class="tid ${g.title_id.startsWith('CUSA') ? 'cusa' : ''}">${esc(g.title_id)}${g.app_ver ? ' · v' + esc(g.app_ver) : ''}${g.category ? ' · ' + esc(g.category) : ''}</div>
+          </div>
+          <span class="chip ${stateClass(g.state)}">${esc(stateLabel(g.state))}</span>
+        </div>
+        <div class="meta-row">
+          <span class="chip">${fmtSize(g.size)}</span>
+          <span class="chip">${g.files} fichier(s)</span>
+          <span class="chip">source ${esc(g.source || '–')}</span>
+        </div>
+        <div class="save-actions">
+          <button class="small primary" onclick="openVersions('${esc(g.title_id)}')">🗂 Versions & restauration</button>
+        </div>
+      </div>`).join('');
+  }
+}
+
+async function syncNow() {
+  try {
+    document.getElementById('btn-sync').disabled = true;
+    await api('/api/sync', { method: 'POST' });
+    toast('Synchronisation lancée…');
+    setTimeout(async () => {
+      document.getElementById('btn-sync').disabled = false;
+      await refreshAll();
+    }, 1200);
+  } catch (e) {
+    document.getElementById('btn-sync').disabled = false;
+    toast(e.message, true);
+  }
+}
+
+async function resolveConflict(title, keep, source) {
+  const label = keep === 'local' ? 'garder la version locale et la publier' : 'appliquer la version distante (la version locale sera conservée dans l\'historique local)';
+  if (!confirm('Conflit ' + title + ' : ' + label + ' ?')) return;
+  try {
+    const body = new URLSearchParams({ title, keep, source });
+    const r = await api('/api/resolve', { method: 'POST', body });
+    toast('Conflit résolu : ' + r.result.slice(0, 12));
+    setTimeout(refreshAll, 800);
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ---------------------------------------------------------- versions */
+async function openVersions(title) {
+  CURRENT_TITLE = title;
+  const save = STATE && STATE.saves ? STATE.saves.find(s => s.title_id === title) : null;
+  const name = save ? save.name : title;
+  document.getElementById('v-title').textContent = 'Versions — ' + (name || title);
+  document.getElementById('v-sub').textContent = title;
+  document.getElementById('versions-list').innerHTML = '<div class="hint">Chargement…</div>';
+  document.getElementById('modal-versions').classList.add('open');
+  try {
+    const list = await api('/api/versions?title=' + encodeURIComponent(title));
+    if (!list.length) {
+      document.getElementById('versions-list').innerHTML = '<div class="hint">Aucune version enregistrée pour ce jeu.</div>';
+      return;
+    }
+    document.getElementById('versions-list').innerHTML = list.slice().reverse().map((v, idx) => `
+      <div class="version" id="ver-${esc(v.snapshot_id)}">
+        <div class="version-head">
+          <div>
+            <div class="version-id">${esc(v.snapshot_id)}</div>
+            <div class="version-meta">
+              ${esc(fmtIso(v.created_iso))} · ${esc(v.label || 'auto')} · ${fmtSize(v.size)} · ${v.files} fichier(s)
+              ${v.local_only ? ' · <span class="chip state-pending">local-only</span>' : ''}
+              <br>origine : ${esc(v.origin || '–')}${v.parent ? ' · parent ' + esc(v.parent.slice(0, 12)) : ''}
+            </div>
+          </div>
+          <span class="chip">${idx === 0 ? 'dernière' : 'archive'}</span>
+        </div>
+        <div class="version-actions">
+          <button class="small" onclick="loadFiles('${esc(title)}','${esc(v.snapshot_id)}')">📄 Fichiers / sélection</button>
+          <button class="small warn" onclick="restoreFull('${esc(title)}','${esc(v.snapshot_id)}')">⤺ Restaurer dans la PS5</button>
+          <button class="small" onclick="exportVersion('${esc(title)}','${esc(v.snapshot_id)}','')">⇩ Exporter</button>
+          <a class="btn small" href="/api/download?title=${encodeURIComponent(title)}&snapshot=${encodeURIComponent(v.snapshot_id)}&path=sce_sys%2Fparam.sfo" title="Télécharger param.sfo">param.sfo</a>
+        </div>
+        <div class="files-box" id="files-${esc(v.snapshot_id)}" style="display:none"></div>
+      </div>`).join('');
+  } catch (e) {
+    document.getElementById('versions-list').innerHTML = '<div class="hint">Erreur : ' + esc(e.message) + '</div>';
+  }
+}
+
+async function loadFiles(title, snapshot) {
+  const box = document.getElementById('files-' + snapshot);
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  box.innerHTML = '<div class="hint">Chargement des fichiers…</div>';
+  try {
+    const data = await api('/api/files?title=' + encodeURIComponent(title) + '&snapshot=' + encodeURIComponent(snapshot));
+    if (!data.files.length) { box.innerHTML = '<div class="hint">Snapshot vide.</div>'; return; }
+    box.innerHTML = `
+      <div class="row" style="margin-bottom:6px;justify-content:space-between">
+        <label><input type="checkbox" id="sel-all-${esc(snapshot)}" checked onchange="toggleAll('${esc(snapshot)}', this.checked)"> Tout sélectionner</label>
+        <span class="hint">${data.files.length} fichier(s)</span>
+      </div>
+      <div>
+        ${data.files.map(f => `
+          <div class="file-row">
+            <input type="checkbox" class="file-cb-${esc(snapshot)}" value="${esc(f.path)}" checked>
+            <span class="file-path">${esc(f.path)}</span>
+            <span class="file-size">${fmtSize(f.size)}</span>
+            <a class="file-dl" href="/api/download?title=${encodeURIComponent(title)}&snapshot=${encodeURIComponent(snapshot)}&path=${encodeURIComponent(f.path)}">télécharger</a>
+          </div>`).join('')}
+      </div>
+      <div class="files-toolbar">
+        <button class="small warn" onclick="restoreSelected('${esc(title)}','${esc(snapshot)}')">⤺ Restaurer la sélection dans la PS5</button>
+        <button class="small" onclick="exportSelected('${esc(title)}','${esc(snapshot)}')">⇩ Exporter la sélection</button>
+      </div>`;
+  } catch (e) {
+    box.innerHTML = '<div class="hint">Erreur : ' + esc(e.message) + '</div>';
+  }
+}
+function toggleAll(snapshot, checked) {
+  document.querySelectorAll('.file-cb-' + CSS.escape(snapshot)).forEach(cb => cb.checked = checked);
+}
+function selectedFiles(snapshot) {
+  return Array.from(document.querySelectorAll('.file-cb-' + CSS.escape(snapshot) + ':checked')).map(cb => cb.value).join('\n');
+}
+async function doRestore(title, snapshot, mode, files) {
+  const body = new URLSearchParams({ title, snapshot, mode });
+  if (files) body.set('files', files);
+  return await api('/api/restore', { method: 'POST', body });
+}
+async function restoreFull(title, snapshot) {
+  if (!confirm('Remplacer la sauvegarde PS5 actuelle par cette version ? Ferme le jeu avant de continuer.')) return;
+  try {
+    const r = await doRestore(title, snapshot, 'source', '');
+    toast('Restauration effectuée : ' + r.result.split('|')[0]);
+    setTimeout(refreshAll, 1200);
+  } catch (e) { toast(e.message, true); }
+}
+async function restoreSelected(title, snapshot) {
+  const files = selectedFiles(snapshot);
+  if (!files) { toast('Aucun fichier sélectionné', true); return; }
+  if (!confirm('Restaurer les fichiers sélectionnés dans la sauvegarde PS5 ? (fusion dans le dossier actuel, ferme le jeu)')) return;
+  try {
+    const r = await doRestore(title, snapshot, 'source', files);
+    toast('Restauration sélective effectuée');
+    setTimeout(refreshAll, 1200);
+  } catch (e) { toast(e.message, true); }
+}
+async function exportVersion(title, snapshot, files) {
+  try {
+    const r = await doRestore(title, snapshot, 'export', files || '');
+    toast('Exporté vers ' + r.result.split('|')[0]);
+  } catch (e) { toast(e.message, true); }
+}
+async function exportSelected(title, snapshot) {
+  const files = selectedFiles(snapshot);
+  if (!files) { toast('Aucun fichier sélectionné', true); return; }
+  await exportVersion(title, snapshot, files);
+}
+
+/* ---------------------------------------------------------- config */
+async function loadConfig() {
+  try {
+    const text = await api('/api/config');
+    document.getElementById('config-text').value = text;
+  } catch (e) { toast(e.message, true); }
+}
+async function openConfig() {
+  document.getElementById('modal-config').classList.add('open');
+  await loadConfig();
+}
+async function saveConfig() {
+  try {
+    const text = document.getElementById('config-text').value;
+    const r = await api('/api/config', { method: 'POST', body: text, headers: {'Content-Type': 'text/plain'} });
+    toast(r.message || 'Configuration enregistrée');
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ---------------------------------------------------------- gc */
+function openGc() {
+  document.getElementById('gc-keep').value = (STATE && STATE.retention) || 30;
+  document.getElementById('gc-result').style.display = 'none';
+  document.getElementById('modal-gc').classList.add('open');
+}
+async function runGc(apply) {
+  const keep = document.getElementById('gc-keep').value;
+  const remote = document.getElementById('gc-remote').checked ? '1' : '0';
+  if (apply && !confirm('Purger définitivement les versions au-delà de ' + keep + ' par jeu' + (remote === '1' ? ' (local ET remotes)' : ' (local uniquement)') + ' ?')) return;
+  try {
+    const body = new URLSearchParams({ keep, remote, apply: apply ? '1' : '0' });
+    const r = await api('/api/gc', { method: 'POST', body });
+    const box = document.getElementById('gc-result');
+    box.style.display = 'block';
+    box.textContent = r.result;
+    toast(apply ? 'Purge appliquée' : 'Simulation terminée');
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ---------------------------------------------------------- log */
+async function loadLog() {
+  try {
+    const rows = await api('/api/log?lines=120');
+    const box = document.getElementById('log-box');
+    if (!rows.length) { box.textContent = '(journal vide)'; return; }
+    box.textContent = rows.map(r =>
+      `[${fmtDate(r.ts)}] ${(r.action || '').padEnd(14)} ${r.title_id ? r.title_id.padEnd(10) : '          '} ${r.source ? '[' + r.source + '] ' : ''}${r.detail || ''}`
+    ).join('\n');
+  } catch (e) { }
+}
+
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+document.querySelectorAll('.modal-bg').forEach(el => {
+  el.addEventListener('click', ev => { if (ev.target === el) el.classList.remove('open'); });
+});
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') document.querySelectorAll('.modal-bg.open').forEach(el => el.classList.remove('open')); });
+
+refreshAll();
+setInterval(refreshStatus, 3000);
+setInterval(loadLog, 6000);
+</script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+#include "app.h"
+#include "http.h"
+#include "version.h"
+#include "web.h"
+#include "util.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __PROSPERO__
+#include <ps5/kernel.h>
+#endif
+
+static volatile sig_atomic_t g_running = 1;
+
+static void handle_signal(int sig) {
+    (void)sig;
+    g_running = 0;
+}
+
+static int elevate_privileges(void) {
+#ifdef __PROSPERO__
+    if (geteuid() == 0) return 1;
+    static const uint8_t root_caps[16] = {
+        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
+    };
+    pid_t me = getpid();
+    int a = kernel_set_ucred_authid(me, 0x4800000000010003ULL);
+    int b = kernel_set_ucred_caps(me, root_caps);
+    if (a == 0 && b == 0) return 1;
+    return geteuid() == 0;
+#else
+    return 1;
+#endif
+}
+
+static void *sync_thread_main(void *arg) {
+    app_t *app = (app_t *)arg;
+    for (;;) {
+        pthread_mutex_lock(&app->req_mutex);
+        while (!app->req_stop && !app->req_sync) {
+            long long last = app->last_attempt;
+            int interval = app->cfg.interval;
+            if (interval < 5) interval = 5;
+            long long now = now_sec();
+            long long remaining = last > 0 ? (last + interval - now) : 0;
+            if (remaining <= 0) {
+                app->req_sync = 1;
+                break;
+            }
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            long long add = remaining > 5 ? 5 : remaining;
+            ts.tv_sec += add;
+            pthread_cond_timedwait(&app->req_cond, &app->req_mutex, &ts);
+        }
+        if (app->req_stop) {
+            pthread_mutex_unlock(&app->req_mutex);
+            break;
+        }
+        app->req_sync = 0;
+        pthread_mutex_unlock(&app->req_mutex);
+
+        pthread_mutex_lock(&app->mutex);
+        if (!app->req_stop) app_run_sync_locked(app);
+        pthread_mutex_unlock(&app->mutex);
+    }
+    return NULL;
+}
+
+static void terminate_previous(void) {
+    /* comme input-bridge : fichier stop puis PID enregistre */
+    char probe[PS5SYNC_PATH_MAX];
+    (void)probe;
+    for (int k = 0; k < 3; k++) {
+        const char *stop = getenv("PS5SYNC_STATE_DIR");
+        char stop_path[PS5SYNC_PATH_MAX];
+        if (stop && stop[0]) path_join(stop_path, sizeof(stop_path), stop, "stop");
+        else snprintf(stop_path, sizeof(stop_path), "%s", PS5SYNC_STOP_FLAG);
+        int fd = open(stop_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd >= 0) close(fd);
+        usleep(100000);
+    }
+    const char *state_env = getenv("PS5SYNC_STATE_DIR");
+    char base[PS5SYNC_PATH_MAX];
+    if (state_env && state_env[0]) snprintf(base, sizeof(base), "%s", state_env);
+    else snprintf(base, sizeof(base), "%s", PS5SYNC_STATE_DIR);
+    char stop_path[PS5SYNC_PATH_MAX];
+    path_join(stop_path, sizeof(stop_path), base, "stop");
+    unlink(stop_path);
+    char pid_path[PS5SYNC_PATH_MAX];
+    path_join(pid_path, sizeof(pid_path), base, "ps5sync.pid");
+    int pfd = open(pid_path, O_RDONLY);
+    if (pfd >= 0) {
+        char pbuf[32];
+        ssize_t pr = read(pfd, pbuf, sizeof(pbuf) - 1);
+        close(pfd);
+        if (pr > 0) {
+            pbuf[pr] = 0;
+            pid_t old = (pid_t)atoi(pbuf);
+            if (old > 1 && old != getpid()) {
+                log_line("main: arret de l'instance precedente (PID %d)", (int)old);
+                kill(old, SIGTERM);
+                usleep(200000);
+            }
+        }
+    }
+    usleep(50000);
+}
+
+int main(int argc, char **argv) {
+    (void)argc; (void)argv;
+    signal(SIGINT, handle_signal);
+    signal(SIGTERM, handle_signal);
+
+    const char *env_dir = getenv("PS5SYNC_STATE_DIR");
+    const char *state_dir = env_dir && env_dir[0] ? env_dir : PS5SYNC_STATE_DIR;
+#ifndef NATIVE_APP
+    mkdir("/data", 0755);
+    mkdir("/user/data", 0755);
+#endif
+    mkdir_p(state_dir, 0755);
+
+    static app_t app;
+    memset(&app, 0, sizeof(app));
+    log_init(NULL);
+    if (!elevate_privileges()) {
+        /* on continue : les sauvegardes seront peut-etre inaccessibles */
+    }
+    if (app_init(&app, state_dir) != 0) {
+        fprintf(stderr, "ps5sync: initialisation impossible\n");
+        return 1;
+    }
+    log_line("==================================================");
+    log_line("%s v%s (Build %d)", PS5SYNC_NAME, PS5SYNC_VERSION, PS5SYNC_BUILD);
+    log_line("%s", PS5SYNC_DESCRIPTION);
+#ifdef PS5_FW4XX
+    log_line("Environnement : build FW 4.xx");
+#elif defined(__PROSPERO__)
+    {
+        uint32_t fw = kernel_get_fw_version();
+        log_line("PS5 detectee, firmware 0x%08x (%u.%02u)", fw, (fw >> 24) & 0xff, (fw >> 16) & 0xff);
+        if (fw > PS5SYNC_MAX_FW) log_line("main: WARNING firmware hors plage testee");
+    }
+#else
+    log_line("Mode hote (tests/simulation)");
+#endif
+    log_line("Etat : %s | Depot : %s | Saves : %s", app.state_dir, app.repo_path, app.cfg.saves_root);
+    log_line("==================================================");
+
+    terminate_previous();
+
+    {
+        char pbuf[32];
+        int plen = snprintf(pbuf, sizeof(pbuf), "%d\n", (int)getpid());
+        if (write_file_atomic(app.pid_path, pbuf, (size_t)plen, 0644) != 0) {
+            log_line("main: ecriture PID impossible");
+        }
+    }
+
+    if (http_global_init() == 0) app.http_ready = 1;
+    else log_line("main: initialisation HTTP/HTTPS (SceHttp2) impossible — sync distante degradee");
+
+    if (web_init(&app, app.port) != 0) {
+        log_line("main: WARNING web_init failed (dashboard indisponible)");
+    }
+    pthread_mutex_lock(&app.mutex);
+    app_refresh_cache_locked(&app);
+    pthread_mutex_unlock(&app.mutex);
+
+    pthread_t sync_tid;
+    if (pthread_create(&sync_tid, NULL, sync_thread_main, &app) != 0) {
+        log_line("main: Fatal: impossible de demarrer le thread de sync");
+        return 1;
+    }
+
+    ps5_notify("%s v%s actif — Web UI: port %d", PS5SYNC_NAME, PS5SYNC_VERSION, app.port);
+    log_line("main: pret. Dashboard http://<IP_PS5>:%d/", app.port);
+
+    while (g_running) {
+        web_poll(now_ms());
+        if (access(app.stop_path, F_OK) == 0) {
+            unlink(app.stop_path);
+            log_line("main: fichier stop detecte");
+            g_running = 0;
+            break;
+        }
+        usleep(20000);
+    }
+
+    log_line("main: arret en cours...");
+    pthread_mutex_lock(&app.req_mutex);
+    app.req_stop = 1;
+    app.req_sync = 1;
+    pthread_cond_signal(&app.req_cond);
+    pthread_mutex_unlock(&app.req_mutex);
+    pthread_join(sync_tid, NULL);
+    web_cleanup();
+    http_global_shutdown();
+    unlink(app.pid_path);
+    app_free(&app);
+    log_line("main: termine");
+    log_close();
+    return 0;
+}

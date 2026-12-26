@@ -1,0 +1,214 @@
+#include "source.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+void source_list_init(source_list_t *list) { memset(list, 0, sizeof(*list)); }
+
+void source_list_free(source_list_t *list) {
+    free(list->items);
+    memset(list, 0, sizeof(*list));
+}
+
+static void source_list_add(source_list_t *list, const char *id, const char *root) {
+    if (list->count >= list->cap) {
+        list->cap = list->cap ? list->cap * 2 : 4;
+        list->items = xrealloc(list->items, (size_t)list->cap * sizeof(source_entry_t));
+    }
+    source_entry_t *s = &list->items[list->count++];
+    memset(s, 0, sizeof(*s));
+    snprintf(s->id, sizeof(s->id), "%s", id);
+    snprintf(s->root, sizeof(s->root), "%s", root);
+}
+
+static int dir_has_titles(const char *root) {
+    strlist_t names; strlist_init(&names);
+    int found = 0;
+    if (list_dir(root, &names, 0) == 0) {
+        for (int i = 0; i < names.count; i++) {
+            char full[PS5SYNC_PATH_MAX];
+            path_join(full, sizeof(full), root, names.items[i]);
+            if (is_dir(full) && title_id_valid(names.items[i])) { found = 1; break; }
+        }
+    }
+    strlist_free(&names);
+    return found;
+}
+
+int source_discover(const char *saves_root, source_list_t *out) {
+    source_list_init(out);
+    if (!saves_root || !saves_root[0]) return -1;
+    if (!is_dir(saves_root)) {
+        if (mkdir_p(saves_root, 0755) != 0) return -1;
+    }
+    if (dir_has_titles(saves_root)) {
+        source_list_add(out, "ps5", saves_root);
+        return 0;
+    }
+    strlist_t names; strlist_init(&names);
+    if (list_dir(saves_root, &names, 0) == 0) {
+        for (int i = 0; i < names.count; i++) {
+            char child[PS5SYNC_PATH_MAX];
+            path_join(child, sizeof(child), saves_root, names.items[i]);
+            if (!is_dir(child)) continue;
+            char savedata[PS5SYNC_PATH_MAX];
+            path_join(savedata, sizeof(savedata), child, "savedata");
+            if (is_dir(savedata)) {
+                char id[64];
+                snprintf(id, sizeof(id), "ps5-%s", names.items[i]);
+                source_list_add(out, id, savedata);
+            }
+        }
+    }
+    strlist_free(&names);
+    if (out->count == 0) source_list_add(out, "ps5", saves_root);
+    return 0;
+}
+
+void found_list_init(found_list_t *list) { memset(list, 0, sizeof(*list)); }
+
+void found_list_free(found_list_t *list) {
+    free(list->items);
+    memset(list, 0, sizeof(*list));
+}
+
+void found_list_add(found_list_t *list, const found_title_t *item) {
+    if (list->count >= list->cap) {
+        list->cap = list->cap ? list->cap * 2 : 16;
+        list->items = xrealloc(list->items, (size_t)list->cap * sizeof(found_title_t));
+    }
+    list->items[list->count++] = *item;
+}
+
+static int read_title_sfo(const char *title_dir, const char *title_id, sfo_meta_t *meta) {
+    memset(meta, 0, sizeof(*meta));
+    char p1[PS5SYNC_PATH_MAX], p2[PS5SYNC_PATH_MAX];
+    path_join(p1, sizeof(p1), title_dir, "sce_sys/param.sfo");
+    path_join(p2, sizeof(p2), title_dir, "param.sfo");
+    if (sfo_read_file(p1, meta) != 0) sfo_read_file(p2, meta);
+    if (!meta->title_id[0]) {
+        snprintf(meta->title_id, sizeof(meta->title_id), "%s", title_id);
+        meta->has_title_id = 1;
+    }
+    if (!meta->title[0]) snprintf(meta->title, sizeof(meta->title), "%s", title_id);
+    return 0;
+}
+
+int source_scan(const source_entry_t *src, found_list_t *out) {
+    found_list_init(out);
+    if (!is_dir(src->root)) return 0;
+    strlist_t names; strlist_init(&names);
+    if (list_dir(src->root, &names, 0) != 0) { strlist_free(&names); return -1; }
+    for (int i = 0; i < names.count; i++) {
+        if (!title_id_valid(names.items[i])) continue;
+        char full[PS5SYNC_PATH_MAX];
+        path_join(full, sizeof(full), src->root, names.items[i]);
+        if (!is_dir(full)) continue;
+        found_title_t item;
+        memset(&item, 0, sizeof(item));
+        title_id_normalize(names.items[i], item.title_id, sizeof(item.title_id));
+        snprintf(item.dir, sizeof(item.dir), "%s", full);
+        snprintf(item.source_id, sizeof(item.source_id), "%s", src->id);
+        read_title_sfo(full, item.title_id, &item.meta);
+        /* evite les doublons de titre dans une meme source (casse differente) */
+        int dup = 0;
+        for (int j = 0; j < out->count; j++) {
+            if (strcmp(out->items[j].title_id, item.title_id) == 0) { dup = 1; break; }
+        }
+        if (!dup) found_list_add(out, &item);
+    }
+    strlist_free(&names);
+    return 0;
+}
+
+static int find_existing_title_dir(const char *source_root, const char *title_id, char *out, size_t outsz) {
+    char norm[16];
+    title_id_normalize(title_id, norm, sizeof(norm));
+    strlist_t names; strlist_init(&names);
+    if (list_dir(source_root, &names, 0) == 0) {
+        for (int i = 0; i < names.count; i++) {
+            if (!title_id_valid(names.items[i])) continue;
+            char n2[16];
+            title_id_normalize(names.items[i], n2, sizeof(n2));
+            if (strcmp(n2, norm) == 0) {
+                path_join(out, outsz, source_root, names.items[i]);
+                strlist_free(&names);
+                return 1;
+            }
+        }
+    }
+    strlist_free(&names);
+    snprintf(out, outsz, "%s/%s", source_root, norm);
+    return 0;
+}
+
+int source_apply_manifest(repo_t *repo, const manifest_t *m, const char *source_root,
+                          const char *title_id, int (*filter)(const char *, void *), void *ctx,
+                          char *err, size_t errsz) {
+    char title[16];
+    title_id_normalize(title_id, title, sizeof(title));
+    if (!is_dir(source_root) && mkdir_p(source_root, 0755) != 0) {
+        if (err) snprintf(err, errsz, "source introuvable : %s", source_root);
+        return -1;
+    }
+    char target[PS5SYNC_PATH_MAX];
+    find_existing_title_dir(source_root, title, target, sizeof(target));
+
+    if (filter) {
+        /* restauration selective : fusion de fichiers dans le dossier existant */
+        if (mkdir_p(target, 0755) != 0) {
+            if (err) snprintf(err, errsz, "creation de %s impossible", target);
+            return -1;
+        }
+        int selected = 0;
+        for (int i = 0; i < m->n_files; i++) {
+            const tree_file_t *f = &m->files[i];
+            if (!filter(f->path, ctx)) continue;
+            char dest[PS5SYNC_PATH_MAX];
+            path_join(dest, sizeof(dest), target, f->path);
+            if (repo_export_object_to_file(repo, f->sha256, dest, f->mode, f->mtime_ns) != 0) {
+                if (err) snprintf(err, errsz, "restauration de %s impossible (objet manquant ?)", f->path);
+                return -1;
+            }
+            selected++;
+        }
+        if (selected == 0) {
+            if (err) snprintf(err, errsz, "aucun fichier ne correspond au filtre");
+            return -1;
+        }
+        return 0;
+    }
+
+    static unsigned long ctr = 0;
+    char token[48];
+    snprintf(token, sizeof(token), "%d-%ld-%lu", (int)getpid(), (long)now_ms(), ctr++);
+    char staging[PS5SYNC_PATH_MAX], old[PS5SYNC_PATH_MAX];
+    snprintf(staging, sizeof(staging), "%s/.ps5sync-%s-tmp-%s", source_root, title, token);
+    snprintf(old, sizeof(old), "%s/.ps5sync-%s-old-%s", source_root, title, token);
+    if (mkdir_p(staging, 0755) != 0) {
+        if (err) snprintf(err, errsz, "staging impossible : %s", staging);
+        return -1;
+    }
+    int created = 0, skipped = 0;
+    if (repo_export_manifest_to_dir(repo, m, staging, NULL, NULL, &created, &skipped) != 0) {
+        rm_rf(staging);
+        if (err) snprintf(err, errsz, "objets manquants pour restaurer %s", title);
+        return -1;
+    }
+    int had_existing = path_exists(target);
+    if (had_existing && rename(target, old) != 0) {
+        rm_rf(staging);
+        if (err) snprintf(err, errsz, "renommage de %s impossible", target);
+        return -1;
+    }
+    if (rename(staging, target) != 0) {
+        if (had_existing && !path_exists(target)) rename(old, target);
+        rm_rf(staging);
+        if (err) snprintf(err, errsz, "installation de %s impossible", target);
+        return -1;
+    }
+    if (had_existing) rm_rf(old);
+    return 0;
+}

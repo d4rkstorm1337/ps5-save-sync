@@ -1,0 +1,230 @@
+#include "app.h"
+#include "version.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void app_set_path(app_t *app, char *dst, size_t dstsz, const char *rel) {
+    path_join(dst, dstsz, app->state_dir, rel);
+}
+
+int app_init(app_t *app, const char *state_dir) {
+    memset(app, 0, sizeof(*app));
+    snprintf(app->state_dir, sizeof(app->state_dir), "%s", state_dir && state_dir[0] ? state_dir : PS5SYNC_STATE_DIR);
+    app_set_path(app, app->config_path, sizeof(app->config_path), "config.ini");
+    app_set_path(app, app->repo_path, sizeof(app->repo_path), "repo");
+    app_set_path(app, app->state_path, sizeof(app->state_path), "state.txt");
+    app_set_path(app, app->log_path, sizeof(app->log_path), "ps5sync.log");
+    app_set_path(app, app->export_dir, sizeof(app->export_dir), "exports");
+    app_set_path(app, app->stop_path, sizeof(app->stop_path), "stop");
+    app_set_path(app, app->pid_path, sizeof(app->pid_path), "ps5sync.pid");
+    if (mkdir_p(app->state_dir, 0755) != 0) return -1;
+    mkdir_p(app->export_dir, 0755);
+    log_init(app->log_path);
+    pthread_mutex_init(&app->mutex, NULL);
+    pthread_mutex_init(&app->req_mutex, NULL);
+    pthread_cond_init(&app->req_cond, NULL);
+    pthread_mutex_init(&app->cache_mutex, NULL);
+    if (config_load(app->config_path, &app->cfg) != 0) {
+        config_defaults(&app->cfg);
+        config_save_text(app->config_path, &app->cfg);
+    }
+    if (repo_init(&app->repo, app->repo_path) != 0) {
+        log_line("app: initialisation du depot impossible : %s", app->repo_path);
+        return -1;
+    }
+    state_load(&app->state, app->state_path);
+    app->port = app->cfg.port;
+    app->running = 1;
+    save_status_list_init(&app->last_status);
+    pthread_mutex_lock(&app->mutex);
+    app_refresh_cache_locked(app);
+    pthread_mutex_unlock(&app->mutex);
+    return 0;
+}
+
+void app_free(app_t *app) {
+    state_free(&app->state);
+    save_status_list_free(&app->last_status);
+    free(app->status_json);
+    pthread_mutex_destroy(&app->cache_mutex);
+    pthread_cond_destroy(&app->req_cond);
+    pthread_mutex_destroy(&app->req_mutex);
+    pthread_mutex_destroy(&app->mutex);
+}
+
+int app_reload_config_locked(app_t *app) {
+    app_config_t fresh;
+    if (config_load(app->config_path, &fresh) != 0) {
+        log_line("app: config invalide, conservation de la configuration precedente");
+        return -1;
+    }
+    /* conserve l'etat runtime des remotes de meme nom */
+    for (int i = 0; i < fresh.n_remotes; i++) {
+        for (int j = 0; j < app->cfg.n_remotes; j++) {
+            if (strcmp(fresh.remotes[i].name, app->cfg.remotes[j].name) == 0 &&
+                fresh.remotes[i].kind == app->cfg.remotes[j].kind) {
+                fresh.remotes[i].last_ok = app->cfg.remotes[j].last_ok;
+                fresh.remotes[i].last_sync = app->cfg.remotes[j].last_sync;
+                snprintf(fresh.remotes[i].last_error, sizeof(fresh.remotes[i].last_error),
+                         "%s", app->cfg.remotes[j].last_error);
+                break;
+            }
+        }
+    }
+    app->cfg = fresh;
+    return 0;
+}
+
+static void json_str(sb_t *out, const char *s) {
+    sb_puts(out, "\"");
+    json_escape(out, s ? s : "");
+    sb_puts(out, "\"");
+}
+
+static const char *find_title_name(app_t *app, const char *title, const char *local_sid, char *buf, size_t bufsz) {
+    for (int i = 0; i < app->last_status.count; i++) {
+        if (strcmp(app->last_status.items[i].title_id, title) == 0 && app->last_status.items[i].name[0]) {
+            snprintf(buf, bufsz, "%s", app->last_status.items[i].name);
+            return buf;
+        }
+    }
+    if (local_sid && local_sid[0]) {
+        manifest_t m;
+        if (repo_load_manifest_exact(&app->repo, title, local_sid, &m) == 0) {
+            snprintf(buf, bufsz, "%s", m.meta_title[0] ? m.meta_title : title);
+            manifest_free(&m);
+            return buf;
+        }
+    }
+    snprintf(buf, bufsz, "%s", title);
+    return buf;
+}
+
+void app_refresh_cache_locked(app_t *app) {
+    sb_t out; sb_init(&out);
+    sb_puts(&out, "{");
+    sb_puts(&out, "\"name\":"); json_str(&out, PS5SYNC_NAME);
+    sb_printf(&out, ",\"version\":\"%s\",\"build\":%d", PS5SYNC_VERSION, PS5SYNC_BUILD);
+    sb_puts(&out, ",\"device_id\":"); json_str(&out, app->cfg.device_id);
+    sb_puts(&out, ",\"saves_root\":"); json_str(&out, app->cfg.saves_root);
+    sb_printf(&out, ",\"port\":%d,\"interval\":%d,\"policy\":", app->port, app->cfg.interval);
+    json_str(&out, app->cfg.policy);
+    sb_printf(&out, ",\"retention\":%d,\"read_only\":%s,\"notify\":%s",
+              app->cfg.retention, app->cfg.read_only ? "true" : "false",
+              app->cfg.notify ? "true" : "false");
+    sb_printf(&out, ",\"last_sync\":%lld,\"last_attempt\":%lld,\"web_ok\":%s,\"http_ready\":%s",
+              app->state.last_sync, app->last_attempt, app->web_ok ? "true" : "false",
+              app->http_ready ? "true" : "false");
+    sb_printf(&out, ",\"summary\":{\"ok\":%s,\"pushed\":%d,\"pulled\":%d,\"up_to_date\":%d,"
+              "\"conflicts\":%d,\"unresolved_conflicts\":%d,\"errors\":%d,\"warnings\":%d,\"last_error\":",
+              app->last_summary.ok ? "true" : "false", app->last_summary.pushed,
+              app->last_summary.pulled, app->last_summary.up_to_date,
+              app->last_summary.conflicts, app->last_summary.unresolved_conflicts,
+              app->last_summary.errors, app->last_summary.warnings);
+    json_str(&out, app->last_summary.last_error);
+    sb_puts(&out, "}");
+    /* remotes */
+    sb_puts(&out, ",\"remotes\":[");
+    for (int i = 0; i < app->cfg.n_remotes; i++) {
+        remote_cfg_t *r = &app->cfg.remotes[i];
+        if (i) sb_puts(&out, ",");
+        sb_puts(&out, "{\"name\":"); json_str(&out, r->name);
+        sb_puts(&out, ",\"type\":"); json_str(&out, remote_kind_name(r->kind));
+        sb_printf(&out, ",\"ok\":%s,\"last_sync\":%lld,\"error\":",
+                  r->last_ok ? "true" : "false", r->last_sync);
+        json_str(&out, r->last_error);
+        sb_puts(&out, "}");
+    }
+    sb_puts(&out, "]");
+    /* sauvegardes */
+    sb_puts(&out, ",\"saves\":[");
+    for (int i = 0; i < app->last_status.count; i++) {
+        save_status_t *s = &app->last_status.items[i];
+        if (i) sb_puts(&out, ",");
+        sb_puts(&out, "{\"title_id\":"); json_str(&out, s->title_id);
+        sb_puts(&out, ",\"name\":"); json_str(&out, s->name);
+        sb_puts(&out, ",\"app_ver\":"); json_str(&out, s->app_ver);
+        sb_puts(&out, ",\"category\":"); json_str(&out, s->category);
+        sb_puts(&out, ",\"source\":"); json_str(&out, s->source);
+        sb_puts(&out, ",\"state\":"); json_str(&out, s->state);
+        sb_printf(&out, ",\"size\":%llu,\"files\":%d,\"updated_at\":%lld}",
+                  (unsigned long long)s->size, s->files, s->updated_at);
+    }
+    sb_puts(&out, "]");
+    /* conflits */
+    sb_puts(&out, ",\"conflicts\":[");
+    for (int i = 0; i < app->state.n_conflicts; i++) {
+        conflict_entry_t *c = &app->state.conflicts[i];
+        if (i) sb_puts(&out, ",");
+        char namebuf[160];
+        const char *tname = find_title_name(app, c->title_id, c->local_snapshot_id, namebuf, sizeof(namebuf));
+        sb_printf(&out, "{\"id\":%d,\"source\":", c->id);
+        json_str(&out, c->source);
+        sb_puts(&out, ",\"title_id\":"); json_str(&out, c->title_id);
+        sb_puts(&out, ",\"name\":"); json_str(&out, tname);
+        sb_puts(&out, ",\"local_snapshot\":"); json_str(&out, c->local_snapshot_id);
+        sb_puts(&out, ",\"remote_snapshot\":"); json_str(&out, c->remote_snapshot_id);
+        sb_puts(&out, ",\"policy\":"); json_str(&out, c->policy);
+        sb_printf(&out, ",\"created_at\":%lld}", c->created_at);
+    }
+    sb_puts(&out, "]");
+    strlist_t titles; strlist_init(&titles);
+    repo_list_titles(&app->repo, &titles);
+    int version_count = 0;
+    for (int i = 0; i < titles.count; i++) {
+        manifest_list_t list;
+        repo_list_manifests(&app->repo, titles.items[i], &list);
+        version_count += list.count;
+        manifest_list_free(&list);
+    }
+    strlist_free(&titles);
+    sb_printf(&out, ",\"versions_count\":%d,\"local_only_count\":%d}", version_count, app->state.n_local_only);
+    pthread_mutex_lock(&app->cache_mutex);
+    free(app->status_json);
+    app->status_json = xstrdup(out.data ? out.data : "{}");
+    pthread_mutex_unlock(&app->cache_mutex);
+    sb_free(&out);
+}
+
+char *app_copy_status_json(app_t *app) {
+    pthread_mutex_lock(&app->cache_mutex);
+    char *copy = xstrdup(app->status_json ? app->status_json : "{}");
+    pthread_mutex_unlock(&app->cache_mutex);
+    return copy;
+}
+
+int app_run_sync_locked(app_t *app) {
+    app_reload_config_locked(app);
+    sync_summary_t summary;
+    save_status_list_t status;
+    sync_run(&app->repo, &app->state, &app->cfg, &summary, &status);
+    save_status_list_free(&app->last_status);
+    app->last_status = status;
+    app->last_summary = summary;
+    app->last_attempt = now_sec();
+    state_save(&app->state, app->state_path);
+    app_refresh_cache_locked(app);
+    if (app->cfg.notify && (summary.unresolved_conflicts > 0 || summary.errors > 0)) {
+        ps5_notify("%s : %d conflit(s), %d erreur(s) — http://PS5:%d/",
+                   PS5SYNC_NAME, summary.unresolved_conflicts, summary.errors, app->port);
+    }
+    return summary.ok ? 0 : -1;
+}
+
+int app_request_sync(app_t *app) {
+    pthread_mutex_lock(&app->req_mutex);
+    app->req_sync = 1;
+    pthread_cond_signal(&app->req_cond);
+    pthread_mutex_unlock(&app->req_mutex);
+    return 0;
+}
+
+void app_request_stop(app_t *app) {
+    pthread_mutex_lock(&app->req_mutex);
+    app->req_stop = 1;
+    app->req_sync = 1;
+    pthread_cond_signal(&app->req_cond);
+    pthread_mutex_unlock(&app->req_mutex);
+}
