@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#if defined(__PROSPERO__) || defined(NATIVE_APP)
+#if defined(__PROSPERO__) && !defined(NATIVE_APP)
 
 int sceNetInit(void);
 int sceNetPoolCreate(const char *, int, int);
@@ -116,8 +116,19 @@ int http_request(const char *method, const char *url, const http_header_t *heade
 
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+
+#ifdef NATIVE_APP
+/* En app native PS5, getaddrinfo/fnmatch viennent de libScePosixForWebKit (module non
+ * charge -> crash a l'adresse 0). On resout en IPv4 via sceNetResolver (libSceNet). */
+extern int sceNetPoolCreate(const char *, int, int);
+extern int sceNetPoolDestroy(int);
+extern int sceNetResolverCreate(const char *, int, int);
+extern int sceNetResolverDestroy(int);
+extern int sceNetResolverStartNtoa(int, const char *, struct in_addr *, int, int, int);
+#endif
 
 void http_response_init(http_response_t *resp) {
     memset(resp, 0, sizeof(*resp));
@@ -157,6 +168,37 @@ static int parse_url(const char *url, char *host, size_t hostsz, int *port, char
 }
 
 static int connect_host(const char *host, int port) {
+#ifdef NATIVE_APP
+    struct in_addr addr;
+    if (inet_pton(AF_INET, host, &addr) != 1) {
+        int pool = sceNetPoolCreate("ps5sync_dns", 16 * 1024, 0);
+        if (pool < 0) return -1;
+        int ok = -1;
+        int resolver = sceNetResolverCreate("ps5sync_dns", pool, 0);
+        if (resolver >= 0) {
+            if (sceNetResolverStartNtoa(resolver, host, &addr, 5000000, 2, 0) >= 0) ok = 0;
+            sceNetResolverDestroy(resolver);
+        }
+        sceNetPoolDestroy(pool);
+        if (ok != 0) return -1;
+    }
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_len = (uint8_t)sizeof(sin);
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons((uint16_t)port);
+    sin.sin_addr = addr;
+    if (connect(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
+        close(fd);
+        return -1;
+    }
+    struct timeval tv = { .tv_sec = 15, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return fd;
+#else
     char portstr[16];
     snprintf(portstr, sizeof(portstr), "%d", port);
     struct addrinfo hints, *res = NULL;
@@ -191,6 +233,7 @@ static int connect_host(const char *host, int port) {
     }
     freeaddrinfo(res);
     return fd;
+#endif
 }
 
 static int send_all(int fd, const void *data, size_t len) {

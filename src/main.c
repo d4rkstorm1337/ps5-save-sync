@@ -19,6 +19,17 @@
 
 static volatile sig_atomic_t g_running = 1;
 
+static void boot_mark(const char *state_dir, const char *stage) {
+    char path[PS5SYNC_PATH_MAX];
+    path_join(path, sizeof(path), state_dir, "boot.log");
+    if (mkdir_parents(path) != 0) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+    write(fd, stage, strlen(stage));
+    write(fd, "\n", 1);
+    close(fd);
+}
+
 static void handle_signal(int sig) {
     (void)sig;
     g_running = 0;
@@ -47,31 +58,24 @@ static void *sync_thread_main(void *arg) {
     app_t *app = (app_t *)arg;
     for (;;) {
         pthread_mutex_lock(&app->req_mutex);
-        while (!app->req_stop && !app->req_sync) {
+        int stop = app->req_stop;
+        int requested = app->req_sync;
+        if (requested) app->req_sync = 0;
+        pthread_mutex_unlock(&app->req_mutex);
+        if (stop) break;
+        if (!requested) {
             long long last = app->last_attempt;
             int interval = app->cfg.interval;
             if (interval < 5) interval = 5;
             long long now = now_sec();
-            long long remaining = last > 0 ? (last + interval - now) : 0;
-            if (remaining <= 0) {
-                app->req_sync = 1;
-                break;
+            if (last > 0 && now < last + interval) {
+                /* pas de condvar en app native : reveil simple toutes les 200 ms */
+                usleep(200000);
+                continue;
             }
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            long long add = remaining > 5 ? 5 : remaining;
-            ts.tv_sec += add;
-            pthread_cond_timedwait(&app->req_cond, &app->req_mutex, &ts);
         }
-        if (app->req_stop) {
-            pthread_mutex_unlock(&app->req_mutex);
-            break;
-        }
-        app->req_sync = 0;
-        pthread_mutex_unlock(&app->req_mutex);
-
         pthread_mutex_lock(&app->mutex);
-        if (!app->req_stop) app_run_sync_locked(app);
+        app_run_sync_locked(app);
         pthread_mutex_unlock(&app->mutex);
     }
     return NULL;
@@ -129,10 +133,12 @@ int main(int argc, char **argv) {
 #ifdef NATIVE_APP
     mkdir("/download0", 0755);
     mkdir_p(state_dir, 0755);
+    boot_mark(state_dir, "01 native: /download0 pret");
     log_init(NULL);
     {
         extern int native_elevate_request(void);
         int elev = native_elevate_request();
+        boot_mark(state_dir, elev ? "02 elevation Lapy OK" : "02 elevation Lapy indisponible (sandbox)");
         if (!elev) {
             log_line("main: elevation Lapy indisponible (mode sandbox /download0)");
         }
@@ -141,15 +147,19 @@ int main(int argc, char **argv) {
     mkdir("/data", 0755);
     mkdir("/user/data", 0755);
     mkdir_p(state_dir, 0755);
+    boot_mark(state_dir, "01 payload: /data pret");
     log_init(NULL);
     if (!elevate_privileges()) {
         /* on continue : les sauvegardes seront peut-etre inaccessibles */
     }
+    boot_mark(state_dir, "02 payload: elevation kernel tentee");
 #endif
     if (app_init(&app, state_dir) != 0) {
+        boot_mark(state_dir, "03 ERREUR app_init");
         fprintf(stderr, "ps5sync: initialisation impossible\n");
         return 1;
     }
+    boot_mark(state_dir, "03 app_init OK");
     log_line("==================================================");
     log_line("%s v%s (Build %d)", PS5SYNC_NAME, PS5SYNC_VERSION, PS5SYNC_BUILD);
     log_line("%s", PS5SYNC_DESCRIPTION);
@@ -178,11 +188,13 @@ int main(int argc, char **argv) {
     }
 
     if (http_global_init() == 0) app.http_ready = 1;
-    else log_line("main: initialisation HTTP/HTTPS (SceHttp2) impossible — sync distante degradee");
+    else log_line("main: initialisation HTTP impossible — sync distante degradee");
+    boot_mark(state_dir, "04 HTTP pret");
 
     if (web_init(&app, app.port) != 0) {
         log_line("main: WARNING web_init failed (dashboard indisponible)");
     }
+    boot_mark(state_dir, "05 web_init OK");
     pthread_mutex_lock(&app.mutex);
     app_refresh_cache_locked(&app);
     pthread_mutex_unlock(&app.mutex);
@@ -193,13 +205,16 @@ int main(int argc, char **argv) {
         if (dashboard_start(&app)) log_line("main: dashboard TV natif demarre");
         else log_line("main: WARNING dashboard TV natif indisponible");
     }
+    boot_mark(state_dir, "06 dashboard TV lance");
 #endif
 
     pthread_t sync_tid;
     if (pthread_create(&sync_tid, NULL, sync_thread_main, &app) != 0) {
         log_line("main: Fatal: impossible de demarrer le thread de sync");
+        boot_mark(state_dir, "07 ERREUR pthread_create sync");
         return 1;
     }
+    boot_mark(state_dir, "07 boucle principale active");
 
     ps5_notify("%s v%s actif — Web UI: port %d", PS5SYNC_NAME, PS5SYNC_VERSION, app.port);
     log_line("main: pret. Dashboard http://<IP_PS5>:%d/", app.port);
@@ -216,11 +231,7 @@ int main(int argc, char **argv) {
     }
 
     log_line("main: arret en cours...");
-    pthread_mutex_lock(&app.req_mutex);
-    app.req_stop = 1;
-    app.req_sync = 1;
-    pthread_cond_signal(&app.req_cond);
-    pthread_mutex_unlock(&app.req_mutex);
+    app_request_stop(&app);
     pthread_join(sync_tid, NULL);
     web_cleanup();
     http_global_shutdown();

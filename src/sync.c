@@ -5,7 +5,6 @@
 #include "version.h"
 #include <ctype.h>
 #include <errno.h>
-#include <fnmatch.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -936,6 +935,27 @@ typedef struct {
     char patterns[1024];
 } pattern_ctx_t;
 
+/* glob simple (* et ?) — evite fnmatch qui pointe vers libScePosixForWebKit en app native */
+static int glob_match(const char *pat, const char *str) {
+    while (*pat) {
+        if (*pat == '*') {
+            while (pat[1] == '*') pat++;
+            if (!pat[1]) return 1;
+            for (const char *t = str; ; t++) {
+                if (glob_match(pat + 1, t)) return 1;
+                if (!*t) return 0;
+            }
+        } else if (*pat == '?') {
+            if (!*str) return 0;
+            pat++; str++;
+        } else {
+            if (*pat != *str) return 0;
+            pat++; str++;
+        }
+    }
+    return *str == '\0';
+}
+
 static int pattern_filter(const char *path, void *vctx) {
     const pattern_ctx_t *pc = (const pattern_ctx_t *)vctx;
     if (!pc->patterns[0]) return 1;
@@ -945,10 +965,10 @@ static int pattern_filter(const char *path, void *vctx) {
     for (char *tok = strtok_r(buf, ",;\n", &saveptr); tok; tok = strtok_r(NULL, ",;\n", &saveptr)) {
         str_trim(tok);
         if (!tok[0]) continue;
-        if (fnmatch(tok, path, 0) == 0) return 1;
+        if (glob_match(tok, path)) return 1;
         if (!strchr(tok, '/')) {
             const char *base = path_basename(path);
-            if (fnmatch(tok, base, 0) == 0) return 1;
+            if (glob_match(tok, base)) return 1;
         }
     }
     return 0;

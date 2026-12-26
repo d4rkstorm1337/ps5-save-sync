@@ -21,10 +21,12 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
   (300 s par défaut), dans un thread dédié. Rechargement à chaud de `config.ini` à chaque cycle.
 - **Destinations distantes**
   - `folder` : dossier local / montage NAS ou USB.
-  - `webdav` : Nextcloud, ownCloud, Caddy/Apache WebDAV (Basic auth, HTTP ou HTTPS via
-    `libSceHttp2`/`SceSsl` sur la console).
+  - `webdav` : Nextcloud, ownCloud, Caddy/Apache WebDAV (Basic auth).
+    Sur le payload ELF : HTTP/HTTPS via `libSceHttp2`/`SceSsl`. En app native 4.xx : HTTP via
+    sockets POSIX + résolution DNS `sceNetResolver` (le HTTPS public n'est pas disponible en
+    natif 4.xx — voir Limites).
   - `s3` : MinIO, Ceph, Wasabi, Backblaze B2, Scaleway, OVH… (SigV4 HMAC-SHA256 implémenté en C,
-    path-style ou virtual-host, HTTP/HTTPS).
+    path-style ou virtual-host ; HTTP/HTTPS en payload, HTTP en app native 4.xx).
   - Plusieurs remotes simultanés (miroir + rattrapage des snapshots manquants).
 - **Versioning content-addressed** : dépôt local `/data/ps5sync/repo` avec objets SHA-256
   dédupliqués, manifestes de versions par titre (parent, date µs, origine, label, métadonnées SFO),
@@ -109,6 +111,16 @@ le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
 > défaut**, **sans `--stored`**. L'ancien layout plat (`--stored`) produit l'erreur
 > `CE-100022-5` (`SCE_KERNEL_ERROR_EINVA`) au lancement sur 4.xx — même cause et même correctif
 > que pour `ps5-input-bridge` : suppression de l'option `--stored` dans `build-fpkg.sh`.
+>
+> **Correctif crash natif 4.xx (CE-108255-1)** : en app native, l'application n'utilise plus
+> `libSceHttp2`/`libSceSsl` au démarrage ni `fnmatch`/`getaddrinfo` de `libScePosixForWebKit`
+> (modules non chargés dans une app native → crash à l'adresse 0). Les logs natifs utilisent
+> `localtime` sérialisé, le matching de fichiers est fait en C interne, le HTTP passe par des
+> sockets POSIX + `sceNetResolver`, et les libs NEEDED de l'`eboot.bin` sont désormais les mêmes
+> que l'app native input-bridge (`libSceLibcInternal`, `libkernel`, `libSceNet`,
+> `libSceSystemService`, `libSceVideoOut`). Un journal de démarrage `/download0/ps5sync/boot.log`
+> trace chaque étape (`01 native...` → `07 boucle principale active`) pour diagnostiquer sur la
+> console.
 
 Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync .`).
 
@@ -341,13 +353,17 @@ Le binaire hôte `build/ps5sync-host` peut aussi tourner sur PC avec
   les dossiers de sauvegardes accessibles sur PS5 jailbreakée (savedata vivant) ; pas de support
   des conteneurs chiffrés Sony destinés à l'export USB officiel.
 - **Ferme le jeu** avant restauration dans la console (ou `read_only=1`).
-- Les objets distants (PUT/GET) sont chargés en mémoire (comme les buffers `SceHttp2`) : les
+- Les objets distants (PUT/GET) sont chargés en mémoire (comme les buffers HTTP) : les
   sauvegardes volumineuses consomment d'autant de RAM pendant le transfert.
-- HTTPS sur console passe par `libSceHttp2`/`libSceSsl` (déclaré et lié, compilation ELF vérifiée) ;
-  les tests hôtes valident WebDAV/S3 en HTTP. Le comportement exact de `SceHttp2` sur ta version
-  de firmware reste à confirmer en conditions réelles (logs dans `ps5sync.log`/klog).
-- ELF compilé (standard + 4xx) et testé en simulation hôte complète ; **pas encore exécuté sur une
-  PS5 physique** dans cet environnement.
+- **HTTPS / cloud public** : le payload ELF (FW 13.60) utilise `libSceHttp2`/`libSceSsl` (HTTP et
+  HTTPS). L'app native 4.xx utilise des sockets HTTP simples + `sceNetResolver` (pas de TLS
+  embarqué) : les remotes `folder` et WebDAV/S3 en `http://` (MinIO/NAS/Nextcloud local) sont
+  supportés ; pour du HTTPS en 4.xx natif il faudrait embarquer libcurl/OpenSSL via PacBrew
+  (non inclus, et de toute façon l'élévation Lapy casse les certificats publics de `sceSsl`
+  d'après la doc du boilerplate). Les tests hôtes valident WebDAV/S3 en HTTP.
+- ELF compilé (standard + 4xx) et testé en simulation hôte complète ; FPKG/native compilé et
+  validé structurellement. Exécution réelle sur console 4.xx en cours de validation utilisateur
+  (voir `/download0/ps5sync/boot.log` et `/download0/ps5sync/ps5sync.log` en cas de souci).
 - Packaging `.pkg`/application native (comme le dossier `native-app` d'input-bridge) non inclus :
   le déploiement se fait par payload ELF, le dashboard étant accessible depuis le navigateur de la
   PS5 ou de n'importe quel appareil du réseau.

@@ -166,14 +166,7 @@ void draw_sync_card(Canvas &c, const dashboard_snapshot_t &s)
 
     // date / heure
     char when[64] = "JAMAIS";
-    if (s.last_sync > 0) {
-        time_t t = static_cast<time_t>(s.last_sync);
-        struct tm tm;
-        std::memset(&tm, 0, sizeof(tm));
-        struct tm *tmp = localtime(&t);
-        if (tmp) tm = *tmp;
-        std::snprintf(when, sizeof(when), "%02d/%02d %02d:%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
-    }
+    if (s.last_sync > 0) format_local_hhmm(s.last_sync, when, sizeof(when));
     char right[96];
     std::snprintf(right, sizeof(right), "DERNIERE %s", when);
     text_right(c, x + w - 32, y + 92, right, 2, col_muted);

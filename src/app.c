@@ -24,7 +24,6 @@ int app_init(app_t *app, const char *state_dir) {
     log_init(app->log_path);
     pthread_mutex_init(&app->mutex, NULL);
     pthread_mutex_init(&app->req_mutex, NULL);
-    pthread_cond_init(&app->req_cond, NULL);
     pthread_mutex_init(&app->cache_mutex, NULL);
     if (config_load(app->config_path, &app->cfg) != 0) {
         config_defaults(&app->cfg);
@@ -49,7 +48,6 @@ void app_free(app_t *app) {
     save_status_list_free(&app->last_status);
     free(app->status_json);
     pthread_mutex_destroy(&app->cache_mutex);
-    pthread_cond_destroy(&app->req_cond);
     pthread_mutex_destroy(&app->req_mutex);
     pthread_mutex_destroy(&app->mutex);
 }
@@ -280,7 +278,6 @@ int app_run_sync_locked(app_t *app) {
 int app_request_sync(app_t *app) {
     pthread_mutex_lock(&app->req_mutex);
     app->req_sync = 1;
-    pthread_cond_signal(&app->req_cond);
     pthread_mutex_unlock(&app->req_mutex);
     return 0;
 }
@@ -289,6 +286,5 @@ void app_request_stop(app_t *app) {
     pthread_mutex_lock(&app->req_mutex);
     app->req_stop = 1;
     app->req_sync = 1;
-    pthread_cond_signal(&app->req_cond);
     pthread_mutex_unlock(&app->req_mutex);
 }

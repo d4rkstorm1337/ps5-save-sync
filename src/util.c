@@ -197,6 +197,21 @@ void format_iso(long long epoch, char *out, size_t outsz) {
     strftime(out, outsz, "%Y-%m-%dT%H:%M:%SZ", &tm);
 }
 
+void format_local_hhmm(long long epoch, char *out, size_t outsz) {
+    time_t t = (time_t)epoch;
+    struct tm tm;
+    safe_localtime(t, &tm);
+    snprintf(out, outsz, "%02d/%02d %02d:%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
+}
+
+void format_amz_dates(long long epoch, char *amz, size_t amzsz, char *datestamp, size_t dssz) {
+    time_t t = (time_t)epoch;
+    struct tm tm;
+    safe_gmtime(t, &tm);
+    strftime(amz, amzsz, "%Y%m%dT%H%M%SZ", &tm);
+    strftime(datestamp, dssz, "%Y%m%d", &tm);
+}
+
 void log_init(const char *path) {
     pthread_mutex_lock(&g_log_mutex);
     if (g_log_file) { fclose(g_log_file); g_log_file = NULL; }

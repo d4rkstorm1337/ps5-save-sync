@@ -53,6 +53,8 @@ long long now_sec(void);
 long long now_ms(void);
 long long now_us(void);
 void format_iso(long long epoch, char *out, size_t outsz);
+void format_local_hhmm(long long epoch, char *out, size_t outsz);
+void format_amz_dates(long long epoch, char *amz, size_t amzsz, char *datestamp, size_t dssz);
 
 void log_init(const char *path);
 void log_line(const char *fmt, ...);

@@ -584,19 +584,8 @@ static int s3_request(remote_t *r, const char *method, const char *key, kv_t *qu
     char payload_hash[65];
     if (body && body_len > 0) sha256_hex(body, body_len, payload_hash);
     else sha256_hex("", 0, payload_hash);
-    time_t t = time(NULL);
-    struct tm tm;
-#ifdef NATIVE_APP
-    {
-        struct tm *tmp = gmtime(&t);
-        if (tmp) tm = *tmp; else memset(&tm, 0, sizeof(tm));
-    }
-#else
-    gmtime_r(&t, &tm);
-#endif
     char amz_date[32], datestamp[16];
-    strftime(amz_date, sizeof(amz_date), "%Y%m%dT%H%M%SZ", &tm);
-    strftime(datestamp, sizeof(datestamp), "%Y%m%d", &tm);
+    format_amz_dates((long long)time(NULL), amz_date, sizeof(amz_date), datestamp, sizeof(datestamp));
     sb_t canon_headers; sb_init(&canon_headers);
     sb_printf(&canon_headers, "host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", host_header, payload_hash, amz_date);
     sb_t canonical_request; sb_init(&canonical_request);

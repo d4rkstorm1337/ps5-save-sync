@@ -78,7 +78,6 @@ typedef struct {
 
     pthread_mutex_t mutex;
     pthread_mutex_t req_mutex;
-    pthread_cond_t req_cond;
     pthread_mutex_t cache_mutex;
     char *status_json;
     dashboard_snapshot_t snapshot;
