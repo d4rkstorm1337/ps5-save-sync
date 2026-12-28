@@ -16,6 +16,11 @@
 
 static app_t g_app;
 static int g_started = 0;
+static char g_diag[256] = "";
+
+void ps5sync_ui_set_diag(const char *msg) {
+    snprintf(g_diag, sizeof(g_diag), "%s", msg ? msg : "");
+}
 
 static void *bridge_web_loop(void *arg) {
     (void)arg;
@@ -79,7 +84,9 @@ void ps5sync_ui_start(void) {
 
 int ps5sync_ui_snapshot(dashboard_snapshot_t *out) {
     if (!g_started) ps5sync_ui_start();
-    return app_get_snapshot(&g_app, out);
+    int rc = app_get_snapshot(&g_app, out);
+    if (g_diag[0]) snprintf(out->diag, sizeof(out->diag), "%s", g_diag);
+    return rc;
 }
 
 void ps5sync_ui_sync_now(void) {
@@ -208,7 +215,14 @@ static void mock_init(void) {
 }
 
 void ps5sync_ui_start(void) { mock_init(); }
-int ps5sync_ui_snapshot(dashboard_snapshot_t *out) { mock_init(); *out = g_mock; return 0; }
+void ps5sync_ui_set_diag(const char *msg) { (void)msg; }
+int ps5sync_ui_snapshot(dashboard_snapshot_t *out) {
+    mock_init();
+    *out = g_mock;
+    snprintf(out->saves_root, sizeof(out->saves_root), "/user/home");
+    snprintf(out->diag, sizeof(out->diag), "mode apercu hote");
+    return 0;
+}
 void ps5sync_ui_sync_now(void) { mock_init(); }
 int ps5sync_ui_versions(const char *title, bridge_version_t *out, int max, int *total) {
     (void)title;

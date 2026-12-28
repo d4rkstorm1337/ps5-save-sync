@@ -65,6 +65,8 @@ typedef struct {
     dash_conflict_t conflict_list[DASH_MAX_CONFLICTS];
     char last_log[256];
     long long last_log_ts;
+    char saves_root[PS5SYNC_PATH_MAX];
+    char diag[256];
 } dashboard_snapshot_t;
 
 typedef struct {

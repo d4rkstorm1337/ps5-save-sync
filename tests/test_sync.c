@@ -477,6 +477,31 @@ static void test_discover_ps5_layout(const char *tmp) {
     (void)0;
 }
 
+static void test_remote_unreachable_keeps_local(const char *tmp) {
+    device_t d;
+    setup_device(&d, tmp, "RU", NULL, "keep-both");
+    d.cfg.n_remotes = 1;
+    remote_cfg_t *r = &d.cfg.remotes[0];
+    memset(r, 0, sizeof(*r));
+    snprintf(r->name, sizeof(r->name), "offline");
+    r->kind = REMOTE_WEBDAV;
+    snprintf(r->url, sizeof(r->url), "http://127.0.0.1:1/dav");
+    snprintf(r->prefix, sizeof(r->prefix), "ps5sync");
+    r->path_style = 1;
+    write_save(&d, "PPSA07777", "local", "1.0", "Offline", 0);
+    sync_summary_t s;
+    save_status_list_t status;
+    CHECK(sync_run(&d.repo, &d.st, &d.cfg, &s, &status) != 0);
+    CHECK(!s.ok);
+    CHECK(status.count == 1);
+    if (status.count == 1) {
+        CHECK(strcmp(status.items[0].title_id, "PPSA07777") == 0);
+        CHECK(strcmp(status.items[0].state, "pending") == 0);
+    }
+    save_status_list_free(&status);
+    destroy_device(&d);
+}
+
 int main(void) {
     char tmp_template[] = "/tmp/opencode/ps5sync-sync-XXXXXX";
     char *tmp = mkdtemp(tmp_template);
@@ -488,6 +513,7 @@ int main(void) {
     test_readonly_deletion_localonly(tmp);
     test_gc_tombstones(tmp);
     test_discover_ps5_layout(tmp);
+    test_remote_unreachable_keeps_local(tmp);
     rm_rf(tmp);
     printf("test_sync: %d checks, %d echecs\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

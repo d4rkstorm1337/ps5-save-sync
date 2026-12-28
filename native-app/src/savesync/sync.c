@@ -675,12 +675,11 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     syncc_t *ctx = xcalloc(1, sizeof(*ctx));
     ctx_init(ctx, repo, state, cfg, summary);
     pull_manifests(ctx);
+    int remote_blocked = 0;
     if (ctx->n_remotes > 0 && !remotes_any_ok(ctx)) {
-        summary_error(ctx, "aucun remote joignable — synchronisation reportee");
+        summary_error(ctx, "aucun remote joignable — sauvegardes locales affichees, synchro distante reportee");
         summary->ok = 0;
-        ctx_free(ctx);
-    free(ctx);
-        return -1;
+        remote_blocked = 1;
     }
 
     source_list_t sources;
@@ -699,10 +698,23 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
     }
     for (int si = 0; si < sources.count; si++) {
         for (int t = 0; t < found[si].count; t++) {
-            sync_one(ctx, &sources.items[si], &found[si].items[t], status_out);
+            if (remote_blocked) {
+                tree_t tree;
+                if (tree_build(found[si].items[t].dir, &tree) == 0) {
+                    add_status(status_out, &found[si].items[t], &tree,
+                               sources.items[si].id, "pending");
+                    tree_free(&tree);
+                } else {
+                    summary_error(ctx, "scan de %s (%s) impossible",
+                                  found[si].items[t].title_id, found[si].items[t].dir);
+                }
+            } else {
+                sync_one(ctx, &sources.items[si], &found[si].items[t], status_out);
+            }
         }
     }
 
+    if (!remote_blocked) {
     /* titres presents uniquement a distance */
     for (int i = 0; i < ctx->remote_titles.count; i++) {
         const char *title = ctx->remote_titles.items[i];
@@ -766,6 +778,7 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
 
     push_missing(ctx);
     state_set_last_sync(state, now_sec());
+    }
     state_add_logf(state, "sync", "", "", "push=%d pull=%d conflits=%d non_resolus=%d erreurs=%d",
                    summary->pushed, summary->pulled, summary->conflicts,
                    summary->unresolved_conflicts, summary->errors);

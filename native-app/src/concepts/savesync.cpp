@@ -1792,6 +1792,7 @@ class SaveSync final : public app::Concept
             list.pop_opacity();
             const char *empty_title = lang::t("Aucune sauvegarde", "No saves");
             const char *empty_body = lang::t("Options pour lancer une synchronisation.", "Press Options to start a sync.");
+            char hint[320];
             if (place_enum() == Place::conflicts)
             {
                 empty_title = lang::t("Aucun conflit", "No conflicts");
@@ -1808,6 +1809,16 @@ class SaveSync final : public app::Concept
                 empty_body = snap_.last_error;
             else if (place_enum() == Place::saves && snap_.last_log[0])
                 empty_body = snap_.last_log;
+            else if (place_enum() == Place::saves && snap_.diag[0])
+                empty_body = snap_.diag;
+            else if (place_enum() == Place::saves && snap_.saves_root[0])
+            {
+                std::snprintf(hint, sizeof(hint),
+                              lang::t("Racine %s : aucun dossier CUSA/PPSA dans savedata ou savedata_prospero.",
+                                      "Root %s: no CUSA/PPSA folder in savedata or savedata_prospero."),
+                              snap_.saves_root);
+                empty_body = hint;
+            }
             fit_text(list, fonts.regular, empty_body, cx, kListTop + 420, 22,
                      kInk.with_alpha(0.55f), kListW - 80, gfx::Align::center);
             list.pop_opacity();

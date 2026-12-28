@@ -467,8 +467,23 @@ int main()
         const auto elev = elevation::request(elevation::Capability::filesystem,
                                              helper_path.empty() ? "/app0/lapy.elf"
                                                                  : helper_path.c_str());
-        sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
+        sys::log("[SAVESYNC] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
+        struct stat home_stat
+        {
+        };
+        const int home_ok = ::stat("/user/home", &home_stat) == 0 ? 1 : 0;
+        char diag[220];
+        std::snprintf(diag, sizeof(diag), "%s=%d /user/home=%d",
+                      elev == elevation::Status::ok ? "Lapy OK" : "Lapy KO",
+                      static_cast<int>(elev), home_ok);
+        ps5sync_ui_set_diag(diag);
+        if (std::FILE *boot = std::fopen("/download0/ps5sync/boot.log", "a"))
+        {
+            std::fprintf(boot, "elevation status=%d path=%s user_home=%d\n",
+                         static_cast<int>(elev), elevation::path(), home_ok);
+            std::fclose(boot);
+        }
     }
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
 

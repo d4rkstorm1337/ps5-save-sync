@@ -242,6 +242,7 @@ void app_refresh_cache_locked(app_t *app) {
         snprintf(d->source, sizeof(d->source), "%s", c->source);
         snprintf(d->policy, sizeof(d->policy), "%s", c->policy);
     }
+    snprintf(snap.saves_root, sizeof(snap.saves_root), "%s", app->cfg.saves_root);
     if (app->state.n_logs > 0) {
         log_entry_t *l = &app->state.logs[app->state.n_logs - 1];
         snap.last_log_ts = l->ts;

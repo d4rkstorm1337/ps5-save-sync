@@ -19,6 +19,7 @@ typedef struct {
 } bridge_version_t;
 
 void ps5sync_ui_start(void);
+void ps5sync_ui_set_diag(const char *msg);
 int ps5sync_ui_snapshot(dashboard_snapshot_t *out);
 void ps5sync_ui_sync_now(void);
 int ps5sync_ui_versions(const char *title, bridge_version_t *out, int max, int *total);
