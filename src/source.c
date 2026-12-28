@@ -37,6 +37,27 @@ static int dir_has_titles(const char *root) {
     return found;
 }
 
+/* Sur PS5 les sauvegardes PS4 sont dans <uid>/savedata/CUSA... et les
+ * sauvegardes PS5 dans <uid>/savedata_prospero/PPSA.... On accepte aussi une
+ * racine qui pointe directement sur l'un des deux dossiers. */
+static int has_subdir(const char *base, const char *sub) {
+    char path[PS5SYNC_PATH_MAX];
+    path_join(path, sizeof(path), base, sub);
+    return is_dir(path);
+}
+
+static void add_savedata_source(const char *base, const char *label, const char *sub,
+                                const char *kind, source_list_t *out) {
+    char path[PS5SYNC_PATH_MAX];
+    if (sub && sub[0]) path_join(path, sizeof(path), base, sub);
+    else snprintf(path, sizeof(path), "%s", base);
+    if (!is_dir(path)) return;
+    char id[96];
+    if (label && label[0]) snprintf(id, sizeof(id), "%s-%s", kind, label);
+    else snprintf(id, sizeof(id), "%s", kind);
+    source_list_add(out, id, path);
+}
+
 int source_discover(const char *saves_root, source_list_t *out) {
     source_list_init(out);
     if (!saves_root || !saves_root[0]) return -1;
@@ -47,19 +68,23 @@ int source_discover(const char *saves_root, source_list_t *out) {
         source_list_add(out, "ps5", saves_root);
         return 0;
     }
+    /* Racine = dossier d'un utilisateur (contient savedata / savedata_prospero). */
+    if (has_subdir(saves_root, "savedata") || has_subdir(saves_root, "savedata_prospero")) {
+        const char *base = strrchr(saves_root, '/');
+        char label[64] = "";
+        if (base && base[1]) snprintf(label, sizeof(label), "%s", base + 1);
+        add_savedata_source(saves_root, label, "savedata", "ps4", out);
+        add_savedata_source(saves_root, label, "savedata_prospero", "ps5", out);
+        return 0;
+    }
     strlist_t names; strlist_init(&names);
     if (list_dir(saves_root, &names, 0) == 0) {
         for (int i = 0; i < names.count; i++) {
             char child[PS5SYNC_PATH_MAX];
             path_join(child, sizeof(child), saves_root, names.items[i]);
             if (!is_dir(child)) continue;
-            char savedata[PS5SYNC_PATH_MAX];
-            path_join(savedata, sizeof(savedata), child, "savedata");
-            if (is_dir(savedata)) {
-                char id[64];
-                snprintf(id, sizeof(id), "ps5-%s", names.items[i]);
-                source_list_add(out, id, savedata);
-            }
+            add_savedata_source(child, names.items[i], "savedata", "ps4", out);
+            add_savedata_source(child, names.items[i], "savedata_prospero", "ps5", out);
         }
     }
     strlist_free(&names);

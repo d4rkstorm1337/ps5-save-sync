@@ -1804,8 +1804,12 @@ class SaveSync final : public app::Concept
             }
             ui::text(list, fonts.semibold, empty_title, cx, kListTop + 380, 28, kInk,
                      gfx::Align::center);
-            ui::text(list, fonts.regular, empty_body, cx, kListTop + 420, 22, kInk.with_alpha(0.55f),
-                     gfx::Align::center);
+            if (place_enum() == Place::saves && snap_.last_error[0])
+                empty_body = snap_.last_error;
+            else if (place_enum() == Place::saves && snap_.last_log[0])
+                empty_body = snap_.last_log;
+            fit_text(list, fonts.regular, empty_body, cx, kListTop + 420, 22,
+                     kInk.with_alpha(0.55f), kListW - 80, gfx::Align::center);
             list.pop_opacity();
         }
         else

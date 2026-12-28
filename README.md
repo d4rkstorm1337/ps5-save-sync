@@ -4,7 +4,7 @@ Application PS5 **native/payload** écrite en C avec le `ps5-payload-sdk`, dans 
 `PS5-Input-Bridge` : un ELF chargé sur la console (FW 13.60 ou build 4.xx), un état persistant dans
 `/data/ps5sync`, un dashboard web embarqué (`http://<IP_PS5>:8096/`) et des notifications PS5.
 Elle tourne en tâche de fond sur la console et synchronise **directement**
-`/user/home/<uid>/savedata/CUSAxxxxx` et `PPSAxxxxx` vers un NAS, un WebDAV perso ou un S3
+`/user/home/<uid>/savedata/CUSAxxxxx` (PS4) et `/user/home/<uid>/savedata_prospero/PPSAxxxxx` (PS5) vers un NAS, un WebDAV perso ou un S3
 compatible — avec versioning, détection de conflits, restauration sélective et réglages depuis le
 navigateur (PC, téléphone ou navigateur PS5).
 
@@ -14,7 +14,7 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
 
 ## Ce que l'application fait sur la PS5
 
-- **Découverte des sauvegardes PS4/PS5** : scanne `/user/home/<uid>/savedata/` (ou `saves_root`
+- **Découverte des sauvegardes PS4/PS5** : scanne `/user/home/<uid>/savedata/` pour les jeux PS4 et `/user/home/<uid>/savedata_prospero/` pour les jeux PS5 (ou `saves_root`
   configurable), détecte `CUSAxxxxx` / `PPSAxxxxx`, lit `sce_sys/param.sfo` en C (TITLE, TITLE_ID,
   APP_VER, CONTENT_ID, CATEGORY, ATTRIBUTE).
 - **Sync automatique en arrière-plan** : au démarrage puis toutes les `interval` secondes
@@ -201,7 +201,7 @@ policy=keep-both       # keep-both | newest | local | remote | manual
 retention=30           # versions gardées par titre lors d'une purge (0 = illimité)
 notify=1               # notifications PS5 sur conflit/erreur
 read_only=0            # 1 = ne jamais écrire dans les sauvegardes PS5 (pull en attente/cache)
-saves_root=/user/home  # racine des sauvegardes (découvre <uid>/savedata)
+saves_root=/user/home  # racine des sauvegardes (découvre <uid>/savedata et <uid>/savedata_prospero)
 device_id=ps5
 
 [remote:nas]
@@ -235,7 +235,7 @@ verify_tls=1
 - **HTTPS sur PS5** : géré par `libSceHttp2` + `libSceSsl` (certificats système PS5).
   `verify_tls` est conservé dans la config ; les tests hôtes utilisent HTTP.
 - **`saves_root`** : `/user/home` sur PS5 (découverte automatique des utilisateurs ayant
-  `<uid>/savedata`). Peut aussi pointer directement sur un dossier `savedata` (pratique pour les
+  `<uid>/savedata` pour les sauvegardes PS4 ou `<uid>/savedata_prospero` pour les sauvegardes PS5). Peut aussi pointer directement sur un dossier `savedata` (pratique pour les
   tests ou un dossier de travail).
 
 ---

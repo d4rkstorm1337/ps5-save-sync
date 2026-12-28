@@ -440,6 +440,43 @@ static void test_gc_tombstones(const char *tmp) {
     destroy_device(&b);
 }
 
+static void test_discover_ps5_layout(const char *tmp) {
+    char home[512], user[512], ps4[512], ps5[512], title[640];
+    snprintf(home, sizeof(home), "%s/home-layout", tmp);
+    snprintf(user, sizeof(user), "%s/150c0b98", home);
+    snprintf(ps4, sizeof(ps4), "%s/savedata", user);
+    snprintf(ps5, sizeof(ps5), "%s/savedata_prospero", user);
+    mkdir_p(ps4, 0755);
+    mkdir_p(ps5, 0755);
+    snprintf(title, sizeof(title), "%s/CUSA12345", ps4);
+    mkdir_p(title, 0755);
+    snprintf(title, sizeof(title), "%s/PPSA01234", ps5);
+    mkdir_p(title, 0755);
+    source_list_t list;
+    CHECK(source_discover(home, &list) == 0);
+    CHECK(list.count == 2);
+    int have_ps4 = 0, have_ps5 = 0;
+    for (int i = 0; i < list.count; i++) {
+        if (strcmp(list.items[i].root, ps4) == 0) have_ps4 = 1;
+        if (strcmp(list.items[i].root, ps5) == 0) have_ps5 = 1;
+    }
+    CHECK(have_ps4 && have_ps5);
+    source_list_free(&list);
+    /* racine pointant directement sur un dossier utilisateur */
+    CHECK(source_discover(user, &list) == 0);
+    CHECK(list.count == 2);
+    source_list_free(&list);
+    /* racine pointant directement sur savedata_prospero */
+    CHECK(source_discover(ps5, &list) == 0);
+    CHECK(list.count == 1 && strcmp(list.items[0].root, ps5) == 0);
+    found_list_t found;
+    CHECK(source_scan(&list.items[0], &found) == 0);
+    CHECK(found.count == 1 && strcmp(found.items[0].title_id, "PPSA01234") == 0);
+    found_list_free(&found);
+    source_list_free(&list);
+    (void)0;
+}
+
 int main(void) {
     char tmp_template[] = "/tmp/opencode/ps5sync-sync-XXXXXX";
     char *tmp = mkdtemp(tmp_template);
@@ -450,6 +487,7 @@ int main(void) {
     test_manual_resolve(tmp);
     test_readonly_deletion_localonly(tmp);
     test_gc_tombstones(tmp);
+    test_discover_ps5_layout(tmp);
     rm_rf(tmp);
     printf("test_sync: %d checks, %d echecs\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
