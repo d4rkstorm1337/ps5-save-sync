@@ -85,6 +85,10 @@ static void apply_kv_remote(remote_cfg_t *r, const char *key, const char *val) {
         int pv = atoi(val);
         if (pv > 0 && pv <= 65535) r->port = pv;
     }
+    else if (strcmp(key, "ftp_mode") == 0) {
+        r->ftp_active = parse_bool(val) ||
+                        strcmp(val, "active") == 0 || strcmp(val, "actif") == 0;
+    }
     else if (strcmp(key, "endpoint") == 0) snprintf(r->endpoint, sizeof(r->endpoint), "%s", val);
     else if (strcmp(key, "bucket") == 0) snprintf(r->bucket, sizeof(r->bucket), "%s", val);
     else if (strcmp(key, "region") == 0) snprintf(r->region, sizeof(r->region), "%s", val);
@@ -263,6 +267,8 @@ int config_save_text(const char *path, const app_config_t *cfg) {
             sb_printf(&out, "url=%s\n", r->url);
             if (r->kind == REMOTE_FTP || r->kind == REMOTE_SFTP)
                 sb_printf(&out, "port=%d\n", r->port > 0 ? r->port : (r->kind == REMOTE_FTP ? 21 : 22));
+            if (r->kind == REMOTE_FTP)
+                sb_printf(&out, "ftp_mode=%s\n", r->ftp_active ? "active" : "passive");
             sb_printf(&out, "username=%s\n", r->username);
             sb_printf(&out, "password=%s\n", r->password);
             sb_printf(&out, "prefix=%s\n", r->prefix);

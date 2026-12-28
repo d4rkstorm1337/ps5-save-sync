@@ -201,6 +201,7 @@ static void bridge_fill_remote(bridge_remote_t *dst, const remote_cfg_t *r) {
     snprintf(dst->name, sizeof(dst->name), "%s", r->name);
     snprintf(dst->kind, sizeof(dst->kind), "%s", remote_kind_name(r->kind));
     dst->port = r->port > 0 ? r->port : (r->kind == REMOTE_FTP ? 21 : (r->kind == REMOTE_SFTP ? 22 : 0));
+    dst->ftp_active = r->ftp_active ? 1 : 0;
     snprintf(dst->path, sizeof(dst->path), "%s", r->path);
     snprintf(dst->url, sizeof(dst->url), "%s", r->url);
     snprintf(dst->username, sizeof(dst->username), "%s", r->username);
@@ -336,6 +337,8 @@ int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_n
                     if (remote->prefix[0]) snprintf(r->prefix, sizeof(r->prefix), "%s", remote->prefix);
                     if (kind == REMOTE_FTP || kind == REMOTE_SFTP)
                         r->port = remote->port > 0 ? remote->port : (kind == REMOTE_FTP ? 21 : 22);
+                    if (kind == REMOTE_FTP)
+                        r->ftp_active = remote->ftp_active ? 1 : 0;
                     if (kind == REMOTE_WEBDAV)
                         r->verify_tls = remote->verify_tls ? 1 : 0;
                 } else {

@@ -6,7 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 typedef struct {
@@ -193,6 +196,74 @@ static int ftp_passive(remote_t *r, ftp_session_t *s) {
     return fd;
 }
 
+static int ftp_accept_data(int lfd) {
+    if (lfd < 0) return -1;
+    fd_set rf;
+    FD_ZERO(&rf);
+    FD_SET(lfd, &rf);
+    struct timeval tv = { .tv_sec = 20, .tv_usec = 0 };
+    int sr = select(lfd + 1, &rf, NULL, NULL, &tv);
+    if (sr <= 0) return -1;
+    return accept(lfd, NULL, NULL);
+}
+
+/* Prepare la connexion de donnees : passive (connect immediate) ou active
+ * (socket d'ecoute + PORT/EPRT, le serveur se connecte apres la commande). */
+static int ftp_data_begin(remote_t *r, ftp_session_t *s, int *listening) {
+    *listening = 0;
+    if (!r->cfg.ftp_active) return ftp_passive(r, s);
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) {
+        ftp_set_err(r, "FTP socket actif impossible");
+        return -1;
+    }
+    int one = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = 0;
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 1) != 0) {
+        ftp_set_err(r, "FTP mode actif : ecoute impossible");
+        close(lfd);
+        return -1;
+    }
+    socklen_t al = sizeof(addr);
+    getsockname(lfd, (struct sockaddr *)&addr, &al);
+    int lport = ntohs(addr.sin_port);
+    struct sockaddr_in ctl;
+    socklen_t cl = sizeof(ctl);
+    memset(&ctl, 0, sizeof(ctl));
+    if (getsockname(s->fd, (struct sockaddr *)&ctl, &cl) != 0 || ctl.sin_family != AF_INET) {
+        ftp_set_err(r, "FTP mode actif : adresse locale inconnue");
+        close(lfd);
+        return -1;
+    }
+    const unsigned char *ip = (const unsigned char *)&ctl.sin_addr;
+    char text[256];
+    int code = ftp_cmd(s, text, sizeof(text), "EPRT |1|%u.%u.%u.%u|%d|",
+                       ip[0], ip[1], ip[2], ip[3], lport);
+    if (code / 100 != 2) {
+        code = ftp_cmd(s, text, sizeof(text), "PORT %u,%u,%u,%u,%d,%d",
+                       ip[0], ip[1], ip[2], ip[3], lport / 256, lport % 256);
+    }
+    if (code / 100 != 2) {
+        ftp_set_err(r, "FTP mode actif refuse (%d) %s", code, text);
+        close(lfd);
+        return -1;
+    }
+    *listening = 1;
+    return lfd;
+}
+
+static int ftp_data_ready(int fd, int listening) {
+    if (!listening) return fd;
+    int d = ftp_accept_data(fd);
+    close(fd);
+    return d;
+}
+
 static int ftp_mkdirs(remote_t *r, ftp_session_t *s, const char *path) {
     (void)r;
     char tmp[1024];
@@ -237,7 +308,8 @@ static int ftp_fetch_listing(remote_t *r, ftp_session_t *s, const char *dir,
         return -1;
     }
     for (int attempt = 0; attempt < 2; attempt++) {
-        int dfd = ftp_passive(r, s);
+        int listening = 0;
+        int dfd = ftp_data_begin(r, s, &listening);
         if (dfd < 0) return -1;
         const char *cmd = attempt == 0 ? "MLSD" : "LIST";
         if (ftp_send_line(s, cmd) != 0) {
@@ -255,6 +327,11 @@ static int ftp_fetch_listing(remote_t *r, ftp_session_t *s, const char *dir,
         if (code != 125 && code != 150) {
             close(dfd);
             ftp_set_err(r, "FTP %s : reponse %d", cmd, code);
+            return -1;
+        }
+        dfd = ftp_data_ready(dfd, listening);
+        if (dfd < 0) {
+            ftp_set_err(r, "FTP %s : connexion de donnees impossible", cmd);
             return -1;
         }
         bytebuf_clear(out);
@@ -397,7 +474,8 @@ int ftp_get(remote_t *r, const char *key, bytebuf_t *out) {
     ftp_session_t *s = (ftp_session_t *)r->session;
     char full[1400], text[256];
     ftp_full_path(s, key, full, sizeof(full));
-    int dfd = ftp_passive(r, s);
+    int listening = 0;
+    int dfd = ftp_data_begin(r, s, &listening);
     if (dfd < 0) {
         ftp_drop(r);
         return -1;
@@ -406,6 +484,12 @@ int ftp_get(remote_t *r, const char *key, bytebuf_t *out) {
     if (code != 125 && code != 150) {
         close(dfd);
         ftp_set_err(r, "FTP RETR %s refuse (%d)", full, code);
+        return -1;
+    }
+    dfd = ftp_data_ready(dfd, listening);
+    if (dfd < 0) {
+        ftp_set_err(r, "FTP RETR %s : donnees indisponibles", full);
+        ftp_drop(r);
         return -1;
     }
     char buf[8192];
@@ -442,7 +526,8 @@ int ftp_put(remote_t *r, const char *key, const void *data, size_t len) {
     if (slash && slash != parent) *slash = 0;
     else snprintf(parent, sizeof(parent), "/");
     ftp_mkdirs(r, s, parent);
-    int dfd = ftp_passive(r, s);
+    int listening = 0;
+    int dfd = ftp_data_begin(r, s, &listening);
     if (dfd < 0) {
         ftp_drop(r);
         return -1;
@@ -451,6 +536,12 @@ int ftp_put(remote_t *r, const char *key, const void *data, size_t len) {
     if (code != 125 && code != 150) {
         close(dfd);
         ftp_set_err(r, "FTP STOR %s refuse (%d)", full, code);
+        return -1;
+    }
+    dfd = ftp_data_ready(dfd, listening);
+    if (dfd < 0) {
+        ftp_set_err(r, "FTP STOR %s : donnees indisponibles", full);
+        ftp_drop(r);
         return -1;
     }
     int err = net_send_all(dfd, data, len);

@@ -28,6 +28,7 @@ typedef struct {
     char access_key[128];
     char secret_key[256];
     int port; /* FTP/SFTP : port du serveur (0 = defaut 21/22) */
+    int ftp_active; /* FTP : 0 = passif (defaut), 1 = actif */
     int path_style;
     int verify_tls;
     /* etat runtime */

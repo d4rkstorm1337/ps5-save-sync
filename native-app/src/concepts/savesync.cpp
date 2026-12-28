@@ -386,6 +386,7 @@ enum RemoteField : int
     rPath,
     rUrl,
     rPort,
+    rFtpMode,
     rUser,
     rPass,
     rPrefix,
@@ -1395,8 +1396,9 @@ class SaveSync final : public app::Concept
     {
         if (std::strcmp(remote_draft_.kind, "folder") == 0)
             return {rName, rPath};
-        if (std::strcmp(remote_draft_.kind, "ftp") == 0 ||
-            std::strcmp(remote_draft_.kind, "sftp") == 0)
+        if (std::strcmp(remote_draft_.kind, "ftp") == 0)
+            return {rName, rUrl, rPort, rFtpMode, rUser, rPass, rPrefix};
+        if (std::strcmp(remote_draft_.kind, "sftp") == 0)
             return {rName, rUrl, rPort, rUser, rPass, rPrefix};
         if (std::strcmp(remote_draft_.kind, "webdav") == 0)
             return {rName, rUrl, rUser, rPass, rPrefix};
@@ -1431,6 +1433,8 @@ class SaveSync final : public app::Concept
             return "URL";
         case rPort:
             return "Port";
+        case rFtpMode:
+            return lang::t("Mode", "Mode");
         case rUser:
             return lang::t("Utilisateur", "Username");
         case rPass:
@@ -1472,6 +1476,8 @@ class SaveSync final : public app::Concept
             return "http://192.168.1.10:8080/remote.php/dav/files/moi";
         case rPort:
             return std::strcmp(remote_draft_.kind, "ftp") == 0 ? "21" : "22";
+        case rFtpMode:
+            return "passif";
         case rUser:
             return "utilisateur";
         case rPass:
@@ -1514,6 +1520,9 @@ class SaveSync final : public app::Concept
                               : (std::strcmp(remote_draft_.kind, "ftp") == 0 ? 21 : 22));
             return buf;
         }
+        case rFtpMode:
+            return remote_draft_.ftp_active ? lang::t("Actif", "Active")
+                                           : lang::t("Passif", "Passive");
         case rUser:
             return remote_draft_.username;
         case rPass:
@@ -1571,6 +1580,14 @@ class SaveSync final : public app::Concept
             remote_draft_.port = port;
             return true;
         }
+        case rFtpMode:
+            if (value == "actif" || value == "active" || value == "1" || value == "oui")
+                remote_draft_.ftp_active = 1;
+            else if (value == "passif" || value == "passive" || value == "0" || value == "non")
+                remote_draft_.ftp_active = 0;
+            else
+                return false;
+            return true;
         case rUser:
             std::snprintf(remote_draft_.username, sizeof(remote_draft_.username), "%s", value.c_str());
             return true;
@@ -1800,7 +1817,18 @@ class SaveSync final : public app::Concept
             }
             if (input.is_pressed(Action::confirm))
             {
-                start_remote_field(remote_field_focus_, feedback);
+                const std::vector<int> fields = remote_fields();
+                if (remote_field_focus_ >= 0 &&
+                    remote_field_focus_ < static_cast<int>(fields.size()) &&
+                    fields[static_cast<std::size_t>(remote_field_focus_)] == rFtpMode)
+                {
+                    remote_draft_.ftp_active = remote_draft_.ftp_active ? 0 : 1;
+                    feedback.play(audio::Cue::toggle);
+                }
+                else
+                {
+                    start_remote_field(remote_field_focus_, feedback);
+                }
             }
             else if (input.is_pressed(Action::west))
             {

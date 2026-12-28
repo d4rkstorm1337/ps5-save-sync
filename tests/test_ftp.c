@@ -111,9 +111,28 @@ static int accept_data(int lfd) {
     return fd;
 }
 
+static int mock_data_channel(int *pasv_fd, int *active_valid,
+                             struct sockaddr_in *active_addr) {
+    if (*active_valid) {
+        int dfd = socket(AF_INET, SOCK_STREAM, 0);
+        if (dfd >= 0 && connect(dfd, (struct sockaddr *)active_addr, sizeof(*active_addr)) != 0) {
+            close(dfd);
+            dfd = -1;
+        }
+        *active_valid = 0;
+        return dfd;
+    }
+    int dfd = accept_data(*pasv_fd);
+    if (*pasv_fd >= 0) { close(*pasv_fd); *pasv_fd = -1; }
+    return dfd;
+}
+
 static void handle_ftp_client(ftp_srv_t *s, int fd) {
     char cwd[512] = "/";
     int pasv_fd = -1;
+    struct sockaddr_in active_addr;
+    memset(&active_addr, 0, sizeof(active_addr));
+    int active_valid = 0;
     char line[1200];
     sendf(fd, "220 mock ftp\r\n");
     while (read_cmd(fd, line, sizeof(line)) == 0) {
@@ -129,6 +148,42 @@ static void handle_ftp_client(ftp_srv_t *s, int fd) {
             pasv_fd = open_data_listener(&port);
             if (pasv_fd < 0) sendf(fd, "425 no data\r\n");
             else sendf(fd, "229 Entering Extended Passive Mode (|||%d|)\r\n", port);
+        } else if (strcasecmp(line, "EPRT") == 0) {
+            if (strncmp(arg, "|1|", 3) == 0) {
+                const char *p = arg + 3;
+                const char *end = strchr(p, '|');
+                if (end) {
+                    char host[64];
+                    size_t hl = (size_t)(end - p);
+                    if (hl >= sizeof(host)) hl = sizeof(host) - 1;
+                    memcpy(host, p, hl);
+                    host[hl] = 0;
+                    int port = atoi(end + 1);
+                    memset(&active_addr, 0, sizeof(active_addr));
+                    active_addr.sin_family = AF_INET;
+                    active_addr.sin_port = htons((uint16_t)port);
+                    if (inet_pton(AF_INET, host, &active_addr.sin_addr) == 1 && port > 0) {
+                        active_valid = 1;
+                        sendf(fd, "200 EPRT ok\r\n");
+                        continue;
+                    }
+                }
+            }
+            sendf(fd, "501 bad EPRT\r\n");
+        } else if (strcasecmp(line, "PORT") == 0) {
+            int a, b, c, d, p1, p2;
+            if (sscanf(arg, "%d,%d,%d,%d,%d,%d", &a, &b, &c, &d, &p1, &p2) == 6) {
+                char host[64];
+                snprintf(host, sizeof(host), "%d.%d.%d.%d", a & 255, b & 255, c & 255, d & 255);
+                memset(&active_addr, 0, sizeof(active_addr));
+                active_addr.sin_family = AF_INET;
+                active_addr.sin_port = htons((uint16_t)((p1 & 255) * 256 + (p2 & 255)));
+                inet_pton(AF_INET, host, &active_addr.sin_addr);
+                active_valid = 1;
+                sendf(fd, "200 PORT ok\r\n");
+            } else {
+                sendf(fd, "501 bad PORT\r\n");
+            }
         } else if (strcasecmp(line, "MKD") == 0) {
             dir_add(s, arg);
             sendf(fd, "257 created\r\n");
@@ -164,8 +219,7 @@ static void handle_ftp_client(ftp_srv_t *s, int fd) {
                     sb_printf(&out, "type=file;size=%zu; %s\r\n", f->data.len, rest);
                 else sb_printf(&out, "-rw-r--r-- 1 u g %zu Jan 01 00:00 %s\r\n", f->data.len, rest);
             }
-            int dfd = accept_data(pasv_fd);
-            if (pasv_fd >= 0) { close(pasv_fd); pasv_fd = -1; }
+            int dfd = mock_data_channel(&pasv_fd, &active_valid, &active_addr);
             if (dfd < 0) { sendf(fd, "425 no data\r\n"); sb_free(&out); continue; }
             sendf(fd, "150 listing\r\n");
             if (out.len) net_send_all(dfd, out.data, out.len);
@@ -173,8 +227,7 @@ static void handle_ftp_client(ftp_srv_t *s, int fd) {
             sendf(fd, "226 done\r\n");
             sb_free(&out);
         } else if (strcasecmp(line, "STOR") == 0) {
-            int dfd = accept_data(pasv_fd);
-            if (pasv_fd >= 0) { close(pasv_fd); pasv_fd = -1; }
+            int dfd = mock_data_channel(&pasv_fd, &active_valid, &active_addr);
             if (dfd < 0) { sendf(fd, "425 no data\r\n"); continue; }
             sendf(fd, "150 storing\r\n");
             bytebuf_t b; bytebuf_init(&b);
@@ -187,8 +240,7 @@ static void handle_ftp_client(ftp_srv_t *s, int fd) {
         } else if (strcasecmp(line, "RETR") == 0) {
             ftp_file_t *f = file_find(s, arg);
             if (!f) { sendf(fd, "550 not found\r\n"); continue; }
-            int dfd = accept_data(pasv_fd);
-            if (pasv_fd >= 0) { close(pasv_fd); pasv_fd = -1; }
+            int dfd = mock_data_channel(&pasv_fd, &active_valid, &active_addr);
             if (dfd < 0) { sendf(fd, "425 no data\r\n"); continue; }
             sendf(fd, "150 sending\r\n");
             if (f->data.len) net_send_all(dfd, f->data.data, f->data.len);
@@ -248,7 +300,7 @@ static void ftp_srv_stop(ftp_srv_t *s) {
     close(s->listen_fd);
 }
 
-static void test_ftp(void) {
+static void test_ftp(int active) {
     ftp_srv_t srv;
     ftp_srv_start(&srv);
     remote_cfg_t cfg;
@@ -257,6 +309,7 @@ static void test_ftp(void) {
     snprintf(cfg.name, sizeof(cfg.name), "ftp-test");
     snprintf(cfg.url, sizeof(cfg.url), "127.0.0.1");
     cfg.port = srv.port;
+    cfg.ftp_active = active;
     snprintf(cfg.username, sizeof(cfg.username), "user");
     snprintf(cfg.password, sizeof(cfg.password), "pass");
     snprintf(cfg.prefix, sizeof(cfg.prefix), "ps5sync");
@@ -287,7 +340,8 @@ static void test_ftp(void) {
 }
 
 int main(void) {
-    test_ftp();
+    test_ftp(0);
+    test_ftp(1);
     printf("test_ftp: %d checks, %d echecs\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
