@@ -9,7 +9,9 @@
 typedef enum {
     REMOTE_FOLDER = 0,
     REMOTE_WEBDAV = 1,
-    REMOTE_S3 = 2
+    REMOTE_S3 = 2,
+    REMOTE_FTP = 3,
+    REMOTE_SFTP = 4
 } remote_kind_t;
 
 typedef struct {

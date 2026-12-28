@@ -533,6 +533,10 @@ std::string remote_type_label(const std::string &type)
         return "WebDAV";
     if (type == "s3")
         return "S3";
+    if (type == "ftp")
+        return "FTP";
+    if (type == "sftp")
+        return "SFTP";
     return type.empty() ? "—" : type;
 }
 
@@ -1390,7 +1394,9 @@ class SaveSync final : public app::Concept
     {
         if (std::strcmp(remote_draft_.kind, "folder") == 0)
             return {rName, rPath};
-        if (std::strcmp(remote_draft_.kind, "webdav") == 0)
+        if (std::strcmp(remote_draft_.kind, "webdav") == 0 ||
+            std::strcmp(remote_draft_.kind, "ftp") == 0 ||
+            std::strcmp(remote_draft_.kind, "sftp") == 0)
             return {rName, rUrl, rUser, rPass, rPrefix};
         return {rName, rEndpoint, rBucket, rRegion, rAccess, rSecret, rPrefix, rPathStyle};
     }
@@ -1401,6 +1407,10 @@ class SaveSync final : public app::Concept
             return lang::t("Dossier", "Folder");
         if (std::strcmp(kind, "webdav") == 0)
             return "WebDAV";
+        if (std::strcmp(kind, "ftp") == 0)
+            return "FTP";
+        if (std::strcmp(kind, "sftp") == 0)
+            return "SFTP";
         return "S3";
     }
 
@@ -1413,12 +1423,18 @@ class SaveSync final : public app::Concept
         case rPath:
             return lang::t("Chemin", "Path");
         case rUrl:
+            if (std::strcmp(remote_draft_.kind, "ftp") == 0 ||
+                std::strcmp(remote_draft_.kind, "sftp") == 0)
+                return lang::t("Serveur", "Server");
             return "URL";
         case rUser:
             return lang::t("Utilisateur", "Username");
         case rPass:
             return lang::t("Mot de passe", "Password");
         case rPrefix:
+            if (std::strcmp(remote_draft_.kind, "ftp") == 0 ||
+                std::strcmp(remote_draft_.kind, "sftp") == 0)
+                return lang::t("Répertoire", "Directory");
             return lang::t("Préfixe", "Prefix");
         case rEndpoint:
             return "Endpoint";
@@ -1446,6 +1462,10 @@ class SaveSync final : public app::Concept
         case rPath:
             return "/mnt/nas/ps5sync";
         case rUrl:
+            if (std::strcmp(remote_draft_.kind, "ftp") == 0)
+                return "192.168.1.10 ou 192.168.1.10:2121";
+            if (std::strcmp(remote_draft_.kind, "sftp") == 0)
+                return "192.168.1.10 ou 192.168.1.10:2222";
             return "http://192.168.1.10:8080/remote.php/dav/files/moi";
         case rUser:
             return "utilisateur";
@@ -1633,7 +1653,7 @@ class SaveSync final : public app::Concept
             {
                 if (focus_name == remotes_[i].name)
                 {
-                    remote_focus_ = 3 + static_cast<int>(i);
+                    remote_focus_ = 5 + static_cast<int>(i);
                     break;
                 }
             }
@@ -1652,7 +1672,11 @@ class SaveSync final : public app::Concept
         }
         else
         {
-            const char *kind = kind_index == 0 ? "folder" : (kind_index == 1 ? "webdav" : "s3");
+            const char *kind = kind_index == 0 ? "folder"
+                             : kind_index == 1 ? "webdav"
+                             : kind_index == 2 ? "s3"
+                             : kind_index == 3 ? "ftp"
+                                               : "sftp";
             std::snprintf(remote_draft_.kind, sizeof(remote_draft_.kind), "%s", kind);
             std::snprintf(remote_draft_.prefix, sizeof(remote_draft_.prefix), "ps5sync");
             std::snprintf(remote_draft_.region, sizeof(remote_draft_.region), "us-east-1");
@@ -1685,7 +1709,7 @@ class SaveSync final : public app::Concept
             refresh_remotes_list();
             refresh_snapshot(false);
             remote_form_ = false;
-            remote_focus_ = std::min(remote_focus_, std::max(0, 3 + static_cast<int>(remotes_.size()) - 1));
+            remote_focus_ = std::min(remote_focus_, std::max(0, 5 + static_cast<int>(remotes_.size()) - 1));
             layer_ = Layer::remotes;
         }
         else
@@ -1707,7 +1731,7 @@ class SaveSync final : public app::Concept
             feedback.play(audio::Cue::erase, 0.95f);
             refresh_remotes_list();
             refresh_snapshot(false);
-            const int max_focus = std::max(0, 3 + static_cast<int>(remotes_.size()) - 1);
+            const int max_focus = std::max(0, 5 + static_cast<int>(remotes_.size()) - 1);
             remote_focus_ = std::min(remote_focus_, max_focus);
         }
         else
@@ -1756,7 +1780,7 @@ class SaveSync final : public app::Concept
             }
             return;
         }
-        const int count = 3 + static_cast<int>(remotes_.size());
+        const int count = 5 + static_cast<int>(remotes_.size());
         if (input.nav == Direction::up || input.nav == Direction::down)
         {
             const int next = remote_focus_ + (input.nav == Direction::down ? 1 : -1);
@@ -1774,22 +1798,22 @@ class SaveSync final : public app::Concept
         }
         if (input.is_pressed(Action::confirm))
         {
-            if (remote_focus_ < 3)
+            if (remote_focus_ < 5)
                 open_remote_form(remote_focus_, nullptr, feedback);
-            else if (remote_focus_ - 3 < static_cast<int>(remotes_.size()))
-                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+            else if (remote_focus_ - 5 < static_cast<int>(remotes_.size()))
+                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 5)], feedback);
         }
         else if (input.is_pressed(Action::north))
         {
-            if (remote_focus_ >= 3 && remote_focus_ - 3 < static_cast<int>(remotes_.size()))
-                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+            if (remote_focus_ >= 5 && remote_focus_ - 5 < static_cast<int>(remotes_.size()))
+                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 5)], feedback);
             else
                 deny(feedback);
         }
         else if (input.is_pressed(Action::west))
         {
-            if (remote_focus_ >= 3 && remote_focus_ - 3 < static_cast<int>(remotes_.size()))
-                delete_remote(remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+            if (remote_focus_ >= 5 && remote_focus_ - 5 < static_cast<int>(remotes_.size()))
+                delete_remote(remotes_[static_cast<std::size_t>(remote_focus_ - 5)], feedback);
             else
                 deny(feedback);
         }
@@ -2799,6 +2823,12 @@ class SaveSync final : public app::Concept
             else if (std::strcmp(remote_draft_.kind, "webdav") == 0)
                 subtitle = lang::t("Serveur WebDAV/Nextcloud (HTTP en app native 4.xx).",
                                    "WebDAV/Nextcloud server (HTTP in native 4.xx app).");
+            else if (std::strcmp(remote_draft_.kind, "ftp") == 0)
+                subtitle = lang::t("Serveur FTP (port 21 par défaut, mode passif).",
+                                   "FTP server (port 21 by default, passive mode).");
+            else if (std::strcmp(remote_draft_.kind, "sftp") == 0)
+                subtitle = lang::t("Serveur SFTP/SSH (port 22 par défaut, mot de passe).",
+                                   "SFTP/SSH server (port 22 by default, password auth).");
             else
                 subtitle = lang::t("Compatible S3 : MinIO, Ceph, Backblaze, Scaleway…",
                                    "S3 compatible: MinIO, Ceph, Backblaze, Scaleway…");
@@ -2852,12 +2882,12 @@ class SaveSync final : public app::Concept
         ui::text(list, fonts.semibold, lang::t("DISTANTS DE SAUVEGARDE", "SAVE REMOTES"), x,
                  panel.y + 56, 15, kAccent, gfx::Align::left, 3.0f);
         fit_text(list, fonts.regular,
-                 lang::t("Dossier, WebDAV ou S3 — synchronisez vos sauvegardes vers votre stockage.",
-                         "Folder, WebDAV or S3 — sync your saves to your storage."),
+                 lang::t("Dossier, WebDAV, S3, FTP ou SFTP — synchronisez vos sauvegardes.",
+                         "Folder, WebDAV, S3, FTP or SFTP — sync your saves."),
                  x, panel.y + 94, 21, kInk.with_alpha(0.65f), w);
         list.rounded_rect({panel.x + 24, panel.y + 124, panel.w - 48, 1}, 0,
                           kWhite.with_alpha(0.1f));
-        const int total = 3 + static_cast<int>(remotes_.size());
+        const int total = 5 + static_cast<int>(remotes_.size());
         constexpr int kRemoteRows = 6;
         const int first =
             std::clamp(remote_focus_ - (kRemoteRows - 1), 0, std::max(0, total - kRemoteRows));
@@ -2885,7 +2915,7 @@ class SaveSync final : public app::Concept
             }
             const float cy = row.cy();
             const Color tint = focused ? kAccent : kInk.with_alpha(0.7f);
-            if (i < 3)
+            if (i < 5)
                 draw_icon(list, fsx::Kind::folder, panel.x + 62, cy, 30,
                           tint_of(fsx::Kind::folder));
             else
@@ -2907,14 +2937,28 @@ class SaveSync final : public app::Concept
                 title = lang::t("Nouveau distant S3", "New S3 remote");
                 detail = lang::t("MinIO, Ceph, Backblaze, Scaleway…", "MinIO, Ceph, Backblaze, Scaleway…");
             }
+            else if (i == 3)
+            {
+                title = lang::t("Nouveau distant FTP", "New FTP remote");
+                detail = lang::t("Serveur FTP passif (port 21 ou personnalisé)", "Passive FTP server (port 21 or custom)");
+            }
+            else if (i == 4)
+            {
+                title = lang::t("Nouveau distant SFTP", "New SFTP remote");
+                detail = lang::t("Serveur SFTP/SSH (port 22 ou personnalisé)", "SFTP/SSH server (port 22 or custom)");
+            }
             else
             {
-                const bridge_remote_t &remote = remotes_[static_cast<std::size_t>(i - 3)];
+                const bridge_remote_t &remote = remotes_[static_cast<std::size_t>(i - 5)];
                 title = remote.name;
                 if (std::strcmp(remote.kind, "folder") == 0)
                     detail = remote.path;
                 else if (std::strcmp(remote.kind, "webdav") == 0)
                     detail = "WebDAV · " + std::string(remote.url);
+                else if (std::strcmp(remote.kind, "ftp") == 0)
+                    detail = "FTP · " + std::string(remote.url);
+                else if (std::strcmp(remote.kind, "sftp") == 0)
+                    detail = "SFTP · " + std::string(remote.url);
                 else
                     detail = "S3 · " + std::string(remote.endpoint) + " / " + std::string(remote.bucket);
             }

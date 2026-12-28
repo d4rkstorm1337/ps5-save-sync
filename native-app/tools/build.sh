@@ -354,6 +354,9 @@ done
 [[ ! -d $root/assets ]] || cp -a "$root/assets" "$app/assets"
 mkdir -p "$app/assets/licenses"
 cp "$root/.deps/native/harfbuzz/COPYING" "$app/assets/licenses/harfbuzz.txt"
+for lic in "$root/.deps/ps5-ssh/licenses/"*.txt; do
+    [[ -f $lic ]] && cp "$lic" "$app/assets/licenses/"
+done
 # Directory listing returns nothing under /app0 on the console, so each
 # audio folder carries an index of its files (read by save::list_files).
 for dir in "$app/assets/audio/music" "$app"/assets/audio/sfx/*/; do

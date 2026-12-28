@@ -6,9 +6,11 @@
 
 typedef struct {
     remote_cfg_t cfg;
+    void *session; /* connexion persistante FTP/SFTP */
 } remote_t;
 
 void remote_init(remote_t *r, const remote_cfg_t *cfg);
+void remote_close(remote_t *r);
 int remote_test(remote_t *r);
 int remote_list(remote_t *r, const char *prefix, strlist_t *keys);
 int remote_exists(remote_t *r, const char *key);

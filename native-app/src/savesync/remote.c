@@ -1,6 +1,8 @@
 #include "remote.h"
 #include "crypto.h"
 #include "http.h"
+#include "ftp.h"
+#include "sftp.h"
 #include "version.h"
 #include <ctype.h>
 #include <errno.h>
@@ -750,13 +752,20 @@ static int s3_delete(remote_t *r, const char *key) {
 
 /* ============================================================ API */
 
-void remote_init(remote_t *r, const remote_cfg_t *cfg);
+void remote_close(remote_t *r) {
+    if (!r->session) return;
+    if (r->cfg.kind == REMOTE_FTP) ftp_close(r);
+    else if (r->cfg.kind == REMOTE_SFTP) sftp_close(r);
+    else r->session = NULL;
+}
 
 int remote_test(remote_t *r) {
     int rc;
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: rc = folder_test(r); break;
         case REMOTE_WEBDAV: rc = webdav_test(r); break;
+        case REMOTE_FTP: rc = ftp_test(r); break;
+        case REMOTE_SFTP: rc = sftp_test(r); break;
         default: rc = s3_test(r); break;
     }
     r->cfg.last_ok = (rc == 0);
@@ -769,6 +778,8 @@ int remote_list(remote_t *r, const char *prefix, strlist_t *keys) {
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: rc = folder_list(r, prefix, keys); break;
         case REMOTE_WEBDAV: rc = webdav_list(r, prefix, keys); break;
+        case REMOTE_FTP: rc = ftp_list(r, prefix, keys); break;
+        case REMOTE_SFTP: rc = sftp_list(r, prefix, keys); break;
         default: rc = s3_list(r, prefix, keys); break;
     }
     if (rc != 0) r->cfg.last_ok = 0;
@@ -779,6 +790,8 @@ int remote_exists(remote_t *r, const char *key) {
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: return folder_exists(r, key);
         case REMOTE_WEBDAV: return webdav_exists(r, key);
+        case REMOTE_FTP: return ftp_exists(r, key);
+        case REMOTE_SFTP: return sftp_exists(r, key);
         default: return s3_exists(r, key);
     }
 }
@@ -788,6 +801,8 @@ int remote_get_bytes(remote_t *r, const char *key, bytebuf_t *out) {
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: rc = folder_get(r, key, out); break;
         case REMOTE_WEBDAV: rc = webdav_get(r, key, out); break;
+        case REMOTE_FTP: rc = ftp_get(r, key, out); break;
+        case REMOTE_SFTP: rc = sftp_get(r, key, out); break;
         default: rc = s3_get(r, key, out); break;
     }
     if (rc != 0) r->cfg.last_ok = 0;
@@ -799,6 +814,8 @@ int remote_put_bytes(remote_t *r, const char *key, const void *data, size_t len)
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: rc = folder_put(r, key, data, len); break;
         case REMOTE_WEBDAV: rc = webdav_put(r, key, data, len); break;
+        case REMOTE_FTP: rc = ftp_put(r, key, data, len); break;
+        case REMOTE_SFTP: rc = sftp_put(r, key, data, len); break;
         default: rc = s3_put(r, key, data, len); break;
     }
     if (rc != 0) r->cfg.last_ok = 0;
@@ -830,6 +847,8 @@ int remote_delete(remote_t *r, const char *key) {
     switch (r->cfg.kind) {
         case REMOTE_FOLDER: return folder_delete(r, key);
         case REMOTE_WEBDAV: return webdav_delete(r, key);
+        case REMOTE_FTP: return ftp_delete(r, key);
+        case REMOTE_SFTP: return sftp_delete(r, key);
         default: return s3_delete(r, key);
     }
 }

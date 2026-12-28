@@ -102,11 +102,13 @@ int sync_fetch_object(repo_t *repo, const app_config_t *cfg, const char *sha,
                 if (repo_put_object_bytes(repo, tmp.data, tmp.len, NULL) == 0) {
                     bytebuf_append(out, tmp.data, tmp.len);
                     bytebuf_free(&tmp);
+                    remote_close(&r);
                     return 0;
                 }
             }
         }
         bytebuf_free(&tmp);
+        remote_close(&r);
     }
     if (err) snprintf(err, errsz, "objet manquant ou corrompu : %s", sha);
     return -1;
@@ -673,6 +675,7 @@ static void ctx_init(syncc_t *ctx, repo_t *repo, state_t *state, app_config_t *c
 
 static void ctx_free(syncc_t *ctx) {
     for (int i = 0; i < ctx->n_remotes; i++) {
+        remote_close(&ctx->remotes[i]);
         strlist_free(&ctx->snaps[i]);
         if (ctx->pruned) strlist_free(&ctx->pruned[i]);
     }
@@ -1199,6 +1202,7 @@ int sync_gc(repo_t *repo, state_t *state, app_config_t *cfg, int keep,
                 cfg->remotes[ri].last_ok = 0;
                 snprintf(cfg->remotes[ri].last_error, sizeof(cfg->remotes[ri].last_error), "%s", r.cfg.last_error);
                 strlist_free(&keys);
+                remote_close(&r);
                 continue;
             }
             manifest_list_t all; manifest_list_init(&all);
@@ -1266,6 +1270,7 @@ int sync_gc(repo_t *repo, state_t *state, app_config_t *cfg, int keep,
             strlist_free(&keystr);
             manifest_list_free(&all);
             strlist_free(&keys);
+            remote_close(&r);
         }
     }
     snprintf(result, resultsz, "local: %d snapshot(s), %d objet(s)%s%d snapshot(s) distant(s) — %s",

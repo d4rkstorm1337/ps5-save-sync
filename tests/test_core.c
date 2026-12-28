@@ -94,7 +94,19 @@ static void test_config(void) {
         "bucket=saves\n"
         "access_key=AK\n"
         "secret_key=SK\n"
-        "region=fr-par\n";
+        "region=fr-par\n"
+        "[remote:ftpnas]\n"
+        "type=ftp\n"
+        "url=ftp://192.168.1.20:2121\n"
+        "username=user\n"
+        "password=secret\n"
+        "prefix=ps5sync\n"
+        "[remote:ssh]\n"
+        "type=sftp\n"
+        "url=192.168.1.21:2222\n"
+        "username=user\n"
+        "password=secret2\n"
+        "prefix=saves\n";
     CHECK(config_parse_text(text, &cfg, err, sizeof(err)) == 0);
     CHECK(cfg.port == 8099);
     CHECK(cfg.interval == 5); /* borne min */
@@ -102,11 +114,14 @@ static void test_config(void) {
     CHECK(cfg.retention == 5);
     CHECK(cfg.notify == 0);
     CHECK(strcmp(cfg.saves_root, "/tmp/saves") == 0);
-    CHECK(cfg.n_remotes == 3);
+    CHECK(cfg.n_remotes == 5);
     CHECK(cfg.remotes[0].kind == REMOTE_FOLDER && strcmp(cfg.remotes[0].path, "/tmp/nas") == 0);
     CHECK(cfg.remotes[1].kind == REMOTE_WEBDAV);
     CHECK(strcmp(cfg.remotes[1].password, "a=b#c") == 0);
     CHECK(cfg.remotes[2].kind == REMOTE_S3 && strcmp(cfg.remotes[2].region, "fr-par") == 0);
+    CHECK(cfg.remotes[3].kind == REMOTE_FTP && strcmp(cfg.remotes[3].url, "ftp://192.168.1.20:2121") == 0);
+    CHECK(strcmp(cfg.remotes[3].username, "user") == 0);
+    CHECK(cfg.remotes[4].kind == REMOTE_SFTP && strcmp(cfg.remotes[4].prefix, "saves") == 0);
     CHECK(config_parse_text("[general]\nport=99999\n", &cfg, err, sizeof(err)) != 0);
     CHECK(config_parse_text("[general]\npolicy=bad\n", &cfg, err, sizeof(err)) != 0);
     CHECK(config_parse_text("[remote:x]\ntype=s3\nendpoint=http://x\n", &cfg, err, sizeof(err)) != 0);

@@ -14,4 +14,9 @@ cd "$root/native-app"
 PS5_CLANG="${PS5_CLANG:-$(command -v clang-18 || command -v clang)}"
 LLVM_CONFIG="${LLVM_CONFIG:-/usr/bin/llvm-config}"
 export PS5_CLANG LLVM_CONFIG USE_CCACHE="${USE_CCACHE:-0}"
-make app APP_LAPY_HELPER=1 APP_DEFINITIONS="NATIVE_APP PS5SYNC_UI PS5_FW4XX"
+bash tools/prepare-opengl.sh >/dev/null
+bash tools/build-ssh-deps.sh
+make app APP_LAPY_HELPER=1 \
+  APP_INCLUDE_PATHS=".deps/ps5-ssh/include" \
+  APP_STATIC_ARCHIVES=".deps/ps5-ssh/lib/libssh2.a .deps/ps5-ssh/lib/libmbedcrypto.a" \
+  APP_DEFINITIONS="NATIVE_APP PS5SYNC_UI PS5_FW4XX PS5SYNC_LIBSSH2"

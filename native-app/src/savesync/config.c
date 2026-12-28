@@ -28,6 +28,8 @@ const char *remote_kind_name(remote_kind_t kind) {
         case REMOTE_FOLDER: return "folder";
         case REMOTE_WEBDAV: return "webdav";
         case REMOTE_S3: return "s3";
+        case REMOTE_FTP: return "ftp";
+        case REMOTE_SFTP: return "sftp";
     }
     return "?";
 }
@@ -71,6 +73,8 @@ static void apply_kv_remote(remote_cfg_t *r, const char *key, const char *val) {
         if (strcmp(val, "folder") == 0) r->kind = REMOTE_FOLDER;
         else if (strcmp(val, "webdav") == 0) r->kind = REMOTE_WEBDAV;
         else if (strcmp(val, "s3") == 0) r->kind = REMOTE_S3;
+        else if (strcmp(val, "ftp") == 0) r->kind = REMOTE_FTP;
+        else if (strcmp(val, "sftp") == 0) r->kind = REMOTE_SFTP;
     }
     else if (strcmp(key, "path") == 0) snprintf(r->path, sizeof(r->path), "%s", val);
     else if (strcmp(key, "url") == 0) snprintf(r->url, sizeof(r->url), "%s", val);
@@ -151,6 +155,8 @@ int config_parse_text(const char *text, app_config_t *out, char *err, size_t err
                 if (strcmp(val, "folder") == 0) r->kind = REMOTE_FOLDER;
                 else if (strcmp(val, "webdav") == 0) r->kind = REMOTE_WEBDAV;
                 else if (strcmp(val, "s3") == 0) r->kind = REMOTE_S3;
+                else if (strcmp(val, "ftp") == 0) r->kind = REMOTE_FTP;
+                else if (strcmp(val, "sftp") == 0) r->kind = REMOTE_SFTP;
                 else {
                     if (err) snprintf(err, errsz, "ligne %d : type de remote inconnu '%s'", lineno, val);
                     return -1;
@@ -178,8 +184,9 @@ int config_parse_text(const char *text, app_config_t *out, char *err, size_t err
             if (err) snprintf(err, errsz, "remote '%s' : path requis pour type folder", r->name);
             return -1;
         }
-        if (r->kind == REMOTE_WEBDAV && !r->url[0]) {
-            if (err) snprintf(err, errsz, "remote '%s' : url requis pour type webdav", r->name);
+        if ((r->kind == REMOTE_WEBDAV || r->kind == REMOTE_FTP || r->kind == REMOTE_SFTP) &&
+            !r->url[0]) {
+            if (err) snprintf(err, errsz, "remote '%s' : url/serveur requis pour ce type", r->name);
             return -1;
         }
         if (r->kind == REMOTE_S3) {
@@ -248,12 +255,13 @@ int config_save_text(const char *path, const app_config_t *cfg) {
         sb_printf(&out, "\n[remote:%s]\ntype=%s\n", r->name, remote_kind_name(r->kind));
         if (r->kind == REMOTE_FOLDER) {
             sb_printf(&out, "path=%s\n", r->path);
-        } else if (r->kind == REMOTE_WEBDAV) {
+        } else if (r->kind == REMOTE_WEBDAV || r->kind == REMOTE_FTP || r->kind == REMOTE_SFTP) {
             sb_printf(&out, "url=%s\n", r->url);
             sb_printf(&out, "username=%s\n", r->username);
             sb_printf(&out, "password=%s\n", r->password);
             sb_printf(&out, "prefix=%s\n", r->prefix);
-            sb_printf(&out, "verify_tls=%d\n", r->verify_tls ? 1 : 0);
+            if (r->kind == REMOTE_WEBDAV)
+                sb_printf(&out, "verify_tls=%d\n", r->verify_tls ? 1 : 0);
         } else {
             sb_printf(&out, "endpoint=%s\n", r->endpoint);
             sb_printf(&out, "bucket=%s\n", r->bucket);

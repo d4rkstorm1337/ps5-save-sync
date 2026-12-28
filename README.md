@@ -27,6 +27,10 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
     natif 4.xx — voir Limites).
   - `s3` : MinIO, Ceph, Wasabi, Backblaze B2, Scaleway, OVH… (SigV4 HMAC-SHA256 implémenté en C,
     path-style ou virtual-host ; HTTP/HTTPS en payload, HTTP en app native 4.xx).
+  - `ftp` : serveur FTP en mode passif (port 21 ou personnalisé, MLSD avec repli LIST).
+  - `sftp` : serveur SFTP/SSH (port 22 ou personnalisé, authentification par mot de passe)
+    via libssh2 + mbedTLS embarqués statiquement (compilés pour PS5 par
+    `native-app/tools/build-ssh-deps.sh`).
   - Plusieurs remotes simultanés (miroir + rattrapage des snapshots manquants).
 - **Versioning content-addressed** : dépôt local `/data/ps5sync/repo` avec objets SHA-256
   dédupliqués, manifestes de versions par titre (parent, date µs, origine, label, métadonnées SFO),
@@ -54,7 +58,7 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
   manette et bandeau défilant). Elle pilote directement le moteur : liste des sauvegardes
   CUSA/PPSA, conflits, distants, versions d'un titre, restauration/export, résolution de conflit,
   synchronisation immédiate, nettoyage et à-propos — en plus du dashboard web. Les distants
-  (dossier, WebDAV, S3) se configurent directement depuis l'écran PS5 : `Options` →
+  (dossier, WebDAV, S3, FTP, SFTP) se configurent directement depuis l'écran PS5 : `Options` →
   `Configurer les distants` (ajout, modification, suppression avec clavier à l'écran), sans
   passer par l'interface web.
 - **Dashboard web embarqué** (aucune dépendance externe, HTML/CSS/JS dans l'ELF) :
@@ -374,6 +378,9 @@ Le binaire hôte `build/ps5sync-host` peut aussi tourner sur PC avec
   supportés ; pour du HTTPS en 4.xx natif il faudrait embarquer libcurl/OpenSSL via PacBrew
   (non inclus, et de toute façon l'élévation Lapy casse les certificats publics de `sceSsl`
   d'après la doc du boilerplate). Les tests hôtes valident WebDAV/S3 en HTTP.
+- SFTP (libssh2 + mbedTLS embarqués dans l'app native) accepte la clé d'hôte du serveur sans
+  vérification de type `known_hosts` ; l'authentification se fait par mot de passe. Le payload
+  ELF garde FTP mais pas SFTP (stub) ; l'app native 4.xx supporte FTP et SFTP.
 - ELF compilé (standard + 4xx) et testé en simulation hôte complète ; FPKG/native compilé et
   validé structurellement. Exécution réelle sur console 4.xx en cours de validation utilisateur
   (voir `/download0/ps5sync/boot.log` et `/download0/ps5sync/ps5sync.log` en cas de souci).

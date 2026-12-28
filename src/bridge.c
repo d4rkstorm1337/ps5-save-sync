@@ -236,13 +236,17 @@ int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_n
         if (strcmp(remote->kind, "folder") == 0) kind = REMOTE_FOLDER;
         else if (strcmp(remote->kind, "webdav") == 0) kind = REMOTE_WEBDAV;
         else if (strcmp(remote->kind, "s3") == 0) kind = REMOTE_S3;
+        else if (strcmp(remote->kind, "ftp") == 0) kind = REMOTE_FTP;
+        else if (strcmp(remote->kind, "sftp") == 0) kind = REMOTE_SFTP;
         else kind = (remote_kind_t)-1;
-        if (kind != REMOTE_FOLDER && kind != REMOTE_WEBDAV && kind != REMOTE_S3) {
+        if (kind != REMOTE_FOLDER && kind != REMOTE_WEBDAV && kind != REMOTE_S3 &&
+            kind != REMOTE_FTP && kind != REMOTE_SFTP) {
             snprintf(err, sizeof(err), "type de distant invalide");
         } else if (kind == REMOTE_FOLDER && !remote->path[0]) {
             snprintf(err, sizeof(err), "chemin requis");
-        } else if (kind == REMOTE_WEBDAV && !remote->url[0]) {
-            snprintf(err, sizeof(err), "URL requise");
+        } else if ((kind == REMOTE_WEBDAV || kind == REMOTE_FTP || kind == REMOTE_SFTP) &&
+                   !remote->url[0]) {
+            snprintf(err, sizeof(err), kind == REMOTE_WEBDAV ? "URL requise" : "serveur requis");
         } else if (kind == REMOTE_S3 && (!remote->endpoint[0] || !remote->bucket[0] ||
                                          !remote->access_key[0] || !remote->secret_key[0])) {
             snprintf(err, sizeof(err), "endpoint, bucket, access_key et secret_key requis");
@@ -293,12 +297,13 @@ int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_n
                 snprintf(r->last_error, sizeof(r->last_error), "%s", last_error);
                 if (kind == REMOTE_FOLDER) {
                     snprintf(r->path, sizeof(r->path), "%s", remote->path);
-                } else if (kind == REMOTE_WEBDAV) {
+                } else if (kind == REMOTE_WEBDAV || kind == REMOTE_FTP || kind == REMOTE_SFTP) {
                     snprintf(r->url, sizeof(r->url), "%s", remote->url);
                     snprintf(r->username, sizeof(r->username), "%s", remote->username);
                     snprintf(r->password, sizeof(r->password), "%s", remote->password);
                     if (remote->prefix[0]) snprintf(r->prefix, sizeof(r->prefix), "%s", remote->prefix);
-                    r->verify_tls = remote->verify_tls ? 1 : 0;
+                    if (kind == REMOTE_WEBDAV)
+                        r->verify_tls = remote->verify_tls ? 1 : 0;
                 } else {
                     snprintf(r->endpoint, sizeof(r->endpoint), "%s", remote->endpoint);
                     snprintf(r->bucket, sizeof(r->bucket), "%s", remote->bucket);
