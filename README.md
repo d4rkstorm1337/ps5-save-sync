@@ -53,7 +53,10 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
   Inter, rail `EMPLACEMENTS`, liste `NOM / TYPE / TAILLE / DATE`, aperçu à droite, invites
   manette et bandeau défilant). Elle pilote directement le moteur : liste des sauvegardes
   CUSA/PPSA, conflits, distants, versions d'un titre, restauration/export, résolution de conflit,
-  synchronisation immédiate, nettoyage et à-propos — en plus du dashboard web.
+  synchronisation immédiate, nettoyage et à-propos — en plus du dashboard web. Les distants
+  (dossier, WebDAV, S3) se configurent directement depuis l'écran PS5 : `Options` →
+  `Configurer les distants` (ajout, modification, suppression avec clavier à l'écran), sans
+  passer par l'interface web.
 - **Dashboard web embarqué** (aucune dépendance externe, HTML/CSS/JS dans l'ELF) :
   - état des remotes, dernier bilan push/pull/conflits/erreurs ;
   - cartes de sauvegardes CUSA/PPSA, état (`synced`, `pending`, `conflict`, `error`) ;

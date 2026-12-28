@@ -9,6 +9,7 @@
 #include "web.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -167,6 +168,177 @@ int ps5sync_ui_gc(int keep, int remote, int apply, char *result, int resultsz) {
     return rc;
 }
 
+static void bridge_fill_remote(bridge_remote_t *dst, const remote_cfg_t *r) {
+    memset(dst, 0, sizeof(*dst));
+    snprintf(dst->name, sizeof(dst->name), "%s", r->name);
+    snprintf(dst->kind, sizeof(dst->kind), "%s", remote_kind_name(r->kind));
+    snprintf(dst->path, sizeof(dst->path), "%s", r->path);
+    snprintf(dst->url, sizeof(dst->url), "%s", r->url);
+    snprintf(dst->username, sizeof(dst->username), "%s", r->username);
+    snprintf(dst->password, sizeof(dst->password), "%s", r->password);
+    snprintf(dst->prefix, sizeof(dst->prefix), "%s", r->prefix);
+    snprintf(dst->endpoint, sizeof(dst->endpoint), "%s", r->endpoint);
+    snprintf(dst->bucket, sizeof(dst->bucket), "%s", r->bucket);
+    snprintf(dst->region, sizeof(dst->region), "%s", r->region);
+    snprintf(dst->access_key, sizeof(dst->access_key), "%s", r->access_key);
+    snprintf(dst->secret_key, sizeof(dst->secret_key), "%s", r->secret_key);
+    dst->path_style = r->path_style;
+    dst->verify_tls = r->verify_tls;
+}
+
+int ps5sync_ui_remote_list(bridge_remote_t *out, int max, int *total) {
+    if (!g_started) ps5sync_ui_start();
+    if (total) *total = 0;
+    pthread_mutex_lock(&g_app.mutex);
+    if (total) *total = g_app.cfg.n_remotes;
+    int n = 0;
+    for (int i = 0; i < g_app.cfg.n_remotes && n < max; i++)
+        bridge_fill_remote(&out[n++], &g_app.cfg.remotes[i]);
+    pthread_mutex_unlock(&g_app.mutex);
+    return n;
+}
+
+int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_name,
+                           char *result, int resultsz) {
+    if (!g_started) ps5sync_ui_start();
+    char err[256] = "";
+    int rc = -1;
+    char name[48];
+    snprintf(name, sizeof(name), "%s", remote ? remote->name : "");
+    str_trim(name);
+    if (!name[0]) {
+        snprintf(err, sizeof(err), "nom requis");
+    } else if (strchr(name, '[') || strchr(name, ']') || strchr(name, '\n') || strchr(name, '\r')) {
+        snprintf(err, sizeof(err), "nom invalide");
+    } else {
+        remote_kind_t kind;
+        if (strcmp(remote->kind, "folder") == 0) kind = REMOTE_FOLDER;
+        else if (strcmp(remote->kind, "webdav") == 0) kind = REMOTE_WEBDAV;
+        else if (strcmp(remote->kind, "s3") == 0) kind = REMOTE_S3;
+        else kind = (remote_kind_t)-1;
+        if (kind != REMOTE_FOLDER && kind != REMOTE_WEBDAV && kind != REMOTE_S3) {
+            snprintf(err, sizeof(err), "type de distant invalide");
+        } else if (kind == REMOTE_FOLDER && !remote->path[0]) {
+            snprintf(err, sizeof(err), "chemin requis");
+        } else if (kind == REMOTE_WEBDAV && !remote->url[0]) {
+            snprintf(err, sizeof(err), "URL requise");
+        } else if (kind == REMOTE_S3 && (!remote->endpoint[0] || !remote->bucket[0] ||
+                                         !remote->access_key[0] || !remote->secret_key[0])) {
+            snprintf(err, sizeof(err), "endpoint, bucket, access_key et secret_key requis");
+        } else {
+            pthread_mutex_lock(&g_app.mutex);
+            app_config_t *cfg = xcalloc(1, sizeof(*cfg));
+            *cfg = g_app.cfg;
+            int target = -1;
+            for (int i = 0; i < cfg->n_remotes; i++) {
+                if (original_name && original_name[0] &&
+                    strcmp(cfg->remotes[i].name, original_name) == 0) {
+                    target = i;
+                    break;
+                }
+            }
+            for (int i = 0; i < cfg->n_remotes; i++) {
+                if (i != target && strcmp(cfg->remotes[i].name, name) == 0) {
+                    snprintf(err, sizeof(err), "un distant porte deja ce nom");
+                    target = -2;
+                    break;
+                }
+            }
+            if (target == -2) {
+                /* erreur deja renseignee */
+            } else if (target < 0 && cfg->n_remotes >= CFG_MAX_REMOTES) {
+                snprintf(err, sizeof(err), "limite de %d distants atteinte", CFG_MAX_REMOTES);
+            } else {
+                if (target < 0) target = cfg->n_remotes++;
+                remote_cfg_t *r = &cfg->remotes[target];
+                int last_ok = r->last_ok;
+                long long last_sync = r->last_sync;
+                char last_error[256];
+                snprintf(last_error, sizeof(last_error), "%s", r->last_error);
+                if (original_name && original_name[0]) {
+                    /* conserve l'etat runtime lors d'une modification */
+                } else {
+                    last_ok = 0; last_sync = 0; last_error[0] = 0;
+                }
+                memset(r, 0, sizeof(*r));
+                snprintf(r->name, sizeof(r->name), "%s", name);
+                r->kind = kind;
+                r->path_style = 1;
+                r->verify_tls = 1;
+                snprintf(r->prefix, sizeof(r->prefix), "ps5sync");
+                snprintf(r->region, sizeof(r->region), "us-east-1");
+                r->last_ok = last_ok;
+                r->last_sync = last_sync;
+                snprintf(r->last_error, sizeof(r->last_error), "%s", last_error);
+                if (kind == REMOTE_FOLDER) {
+                    snprintf(r->path, sizeof(r->path), "%s", remote->path);
+                } else if (kind == REMOTE_WEBDAV) {
+                    snprintf(r->url, sizeof(r->url), "%s", remote->url);
+                    snprintf(r->username, sizeof(r->username), "%s", remote->username);
+                    snprintf(r->password, sizeof(r->password), "%s", remote->password);
+                    if (remote->prefix[0]) snprintf(r->prefix, sizeof(r->prefix), "%s", remote->prefix);
+                    r->verify_tls = remote->verify_tls ? 1 : 0;
+                } else {
+                    snprintf(r->endpoint, sizeof(r->endpoint), "%s", remote->endpoint);
+                    snprintf(r->bucket, sizeof(r->bucket), "%s", remote->bucket);
+                    if (remote->region[0]) snprintf(r->region, sizeof(r->region), "%s", remote->region);
+                    snprintf(r->access_key, sizeof(r->access_key), "%s", remote->access_key);
+                    snprintf(r->secret_key, sizeof(r->secret_key), "%s", remote->secret_key);
+                    if (remote->prefix[0]) snprintf(r->prefix, sizeof(r->prefix), "%s", remote->prefix);
+                    r->path_style = remote->path_style ? 1 : 0;
+                    r->verify_tls = remote->verify_tls ? 1 : 0;
+                }
+                if (config_save_text(g_app.config_path, cfg) != 0) {
+                    snprintf(err, sizeof(err), "ecriture de la configuration impossible");
+                } else {
+                    g_app.cfg = *cfg;
+                    app_refresh_cache_locked(&g_app);
+                    rc = 0;
+                }
+            }
+            pthread_mutex_unlock(&g_app.mutex);
+            free(cfg);
+            if (rc == 0) app_request_sync(&g_app);
+        }
+    }
+    if (result && resultsz > 0)
+        snprintf(result, (size_t)resultsz, "%s", rc == 0 ? name : err);
+    return rc == 0 ? 0 : -1;
+}
+
+int ps5sync_ui_remote_delete(const char *name, char *result, int resultsz) {
+    if (!g_started) ps5sync_ui_start();
+    char err[128] = "";
+    int rc = -1;
+    pthread_mutex_lock(&g_app.mutex);
+    int found = -1;
+    for (int i = 0; i < g_app.cfg.n_remotes; i++) {
+        if (strcmp(g_app.cfg.remotes[i].name, name ? name : "") == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) {
+        snprintf(err, sizeof(err), "distant introuvable");
+    } else {
+        for (int i = found; i + 1 < g_app.cfg.n_remotes; i++)
+            g_app.cfg.remotes[i] = g_app.cfg.remotes[i + 1];
+        g_app.cfg.n_remotes--;
+        memset(&g_app.cfg.remotes[g_app.cfg.n_remotes], 0, sizeof(remote_cfg_t));
+        if (config_save_text(g_app.config_path, &g_app.cfg) != 0) {
+            snprintf(err, sizeof(err), "ecriture de la configuration impossible");
+        } else {
+            app_refresh_cache_locked(&g_app);
+            rc = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_app.mutex);
+    if (rc == 0) app_request_sync(&g_app);
+    if (result && resultsz > 0)
+        snprintf(result, (size_t)resultsz, "%s", rc == 0 ? "OK" : err);
+    return rc == 0 ? 0 : -1;
+}
+
 #else /* apercu hote : donnees de demonstration */
 
 static dashboard_snapshot_t g_mock;
@@ -256,6 +428,87 @@ int ps5sync_ui_resolve(const char *title, const char *keep, const char *source,
 int ps5sync_ui_gc(int keep, int remote, int apply, char *result, int resultsz) {
     (void)keep; (void)remote; (void)apply;
     snprintf(result, (size_t)resultsz, "simulation");
+    return 0;
+}
+
+static bridge_remote_t g_mock_remotes[CFG_MAX_REMOTES];
+static int g_mock_n_remotes = 0;
+
+static void mock_remotes_init(void) {
+    if (g_mock_n_remotes != 0) return;
+    memset(g_mock_remotes, 0, sizeof(g_mock_remotes));
+    g_mock_n_remotes = 2;
+    snprintf(g_mock_remotes[0].name, sizeof(g_mock_remotes[0].name), "nas-salon");
+    snprintf(g_mock_remotes[0].kind, sizeof(g_mock_remotes[0].kind), "folder");
+    snprintf(g_mock_remotes[0].path, sizeof(g_mock_remotes[0].path), "/mnt/nas/ps5sync");
+    snprintf(g_mock_remotes[1].name, sizeof(g_mock_remotes[1].name), "nextcloud");
+    snprintf(g_mock_remotes[1].kind, sizeof(g_mock_remotes[1].kind), "webdav");
+    snprintf(g_mock_remotes[1].url, sizeof(g_mock_remotes[1].url), "http://192.168.1.10:8080/remote.php/dav/files/user");
+    snprintf(g_mock_remotes[1].username, sizeof(g_mock_remotes[1].username), "user");
+    snprintf(g_mock_remotes[1].prefix, sizeof(g_mock_remotes[1].prefix), "ps5sync");
+    g_mock_remotes[1].path_style = 1;
+    g_mock_remotes[1].verify_tls = 1;
+}
+
+int ps5sync_ui_remote_list(bridge_remote_t *out, int max, int *total) {
+    mock_init();
+    mock_remotes_init();
+    if (total) *total = g_mock_n_remotes;
+    int n = g_mock_n_remotes < max ? g_mock_n_remotes : max;
+    for (int i = 0; i < n; i++) out[i] = g_mock_remotes[i];
+    return n;
+}
+
+int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_name,
+                           char *result, int resultsz) {
+    mock_init();
+    mock_remotes_init();
+    if (!remote || !remote->name[0] || !remote->kind[0]) {
+        snprintf(result, (size_t)resultsz, "nom et type requis");
+        return -1;
+    }
+    int target = -1;
+    for (int i = 0; i < g_mock_n_remotes; i++)
+        if (original_name && original_name[0] && strcmp(g_mock_remotes[i].name, original_name) == 0)
+            target = i;
+    for (int i = 0; i < g_mock_n_remotes; i++)
+        if (i != target && strcmp(g_mock_remotes[i].name, remote->name) == 0) {
+            snprintf(result, (size_t)resultsz, "un distant porte deja ce nom");
+            return -1;
+        }
+    if (target < 0) {
+        if (g_mock_n_remotes >= CFG_MAX_REMOTES) {
+            snprintf(result, (size_t)resultsz, "limite atteinte");
+            return -1;
+        }
+        target = g_mock_n_remotes++;
+    }
+    g_mock_remotes[target] = *remote;
+    snprintf(result, (size_t)resultsz, "%s", remote->name);
+    /* garde l'apercu coherent avec la liste des distants affichee */
+    if (target < DASH_MAX_REMOTES) {
+        snprintf(g_mock.remotes[target].name, sizeof(g_mock.remotes[target].name), "%s", remote->name);
+        snprintf(g_mock.remotes[target].type, sizeof(g_mock.remotes[target].type), "%s", remote->kind);
+        g_mock.remotes[target].ok = 1;
+        if (g_mock.n_remotes < target + 1) g_mock.n_remotes = target + 1;
+    }
+    return 0;
+}
+
+int ps5sync_ui_remote_delete(const char *name, char *result, int resultsz) {
+    mock_init();
+    mock_remotes_init();
+    int found = -1;
+    for (int i = 0; i < g_mock_n_remotes; i++)
+        if (strcmp(g_mock_remotes[i].name, name ? name : "") == 0) found = i;
+    if (found < 0) {
+        snprintf(result, (size_t)resultsz, "distant introuvable");
+        return -1;
+    }
+    for (int i = found; i + 1 < g_mock_n_remotes; i++) g_mock_remotes[i] = g_mock_remotes[i + 1];
+    g_mock_n_remotes--;
+    memset(&g_mock_remotes[g_mock_n_remotes], 0, sizeof(g_mock_remotes[0]));
+    snprintf(result, (size_t)resultsz, "OK");
     return 0;
 }
 #endif

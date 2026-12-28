@@ -8,6 +8,7 @@
 #include "fs/explorer_fs.hpp"
 #include "gfx/draw_list.hpp"
 #include "savesync/bridge.h"
+#include "ui/components/input_prompt.hpp"
 #include "ui/fonts.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
@@ -368,8 +369,32 @@ enum class Layer : std::uint8_t
     confirm,
     resolve,
     about,
+    remotes,
+    prompt,
 };
-constexpr int kLayers = 6;
+constexpr int kLayers = 8;
+
+enum class PromptKind : std::uint8_t
+{
+    none,
+    remote_field,
+};
+
+enum RemoteField : int
+{
+    rName,
+    rPath,
+    rUrl,
+    rUser,
+    rPass,
+    rPrefix,
+    rEndpoint,
+    rBucket,
+    rRegion,
+    rAccess,
+    rSecret,
+    rPathStyle,
+};
 
 enum class RowKind : std::uint8_t
 {
@@ -411,6 +436,7 @@ enum MenuItem : int
     kVersions,
     kRestore,
     kExport,
+    kRemotes,
     kResolve,
     kGC,
     kLanguage,
@@ -527,6 +553,7 @@ class SaveSync final : public app::Concept
         dim_.snap(0.0f);
         gauge_fx_.snap(0.0f);
         arrow_x_spring_.snap(arrow_x());
+        configure_prompt();
         ps5sync_ui_start();
         refresh_snapshot(true);
     }
@@ -541,6 +568,9 @@ class SaveSync final : public app::Concept
         age_ = 0.0f;
         layer_ = Layer::none;
         zone_ = Zone::list;
+        remote_form_ = false;
+        if (prompt_.is_open() || prompt_.visible())
+            prompt_.dismiss();
         refresh_snapshot(true);
     }
 
@@ -586,6 +616,12 @@ class SaveSync final : public app::Concept
         case Layer::about:
             update_about(input, feedback);
             break;
+        case Layer::remotes:
+            update_remotes(input, feedback);
+            break;
+        case Layer::prompt:
+            update_prompt(input, feedback);
+            break;
         }
         advance(dt);
     }
@@ -615,7 +651,7 @@ class SaveSync final : public app::Concept
                               Color::rgb(0x06080b, 0.5f * back));
 
         gfx::DrawList &overlay = frame.overlay;
-        bool glass = false;
+        bool glass = prompt_.visible();
         for (int i = 1; i < kLayers; ++i)
             glass = glass || fx_[i].value > 0.01f;
         if (glass)
@@ -631,6 +667,13 @@ class SaveSync final : public app::Concept
                 draw_resolve(overlay, frame.glass_texture);
             if (fx_[static_cast<int>(Layer::about)].value > 0.01f)
                 draw_about(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::remotes)].value > 0.01f)
+                draw_remotes(overlay, frame.glass_texture);
+        }
+        if (prompt_.visible())
+        {
+            ui::Canvas canvas{overlay, context_.fonts, frame.glass_texture, clock_};
+            prompt_.draw(canvas);
         }
         draw_toast(overlay);
         draw_hints(layer_ == Layer::none ? frame.scene : overlay);
@@ -1007,9 +1050,21 @@ class SaveSync final : public app::Concept
         if (input.is_pressed(Action::confirm))
         {
             if (rows_.empty())
-                refuse(feedback, 1.0f, 0.0f);
+            {
+                if (place_enum() == Place::remotes)
+                    open_remotes(feedback, "");
+                else
+                    refuse(feedback, 1.0f, 0.0f);
+            }
+            else if (place_enum() == Place::remotes && focused_row() != nullptr &&
+                     focused_row()->kind == RowKind::remote)
+            {
+                open_remotes(feedback, focused_row()->key);
+            }
             else
+            {
                 open_menu(feedback);
+            }
         }
         else if (input.is_pressed(Action::back))
         {
@@ -1122,6 +1177,7 @@ class SaveSync final : public app::Concept
         switch (item)
         {
         case kSync:
+        case kRemotes:
         case kGC:
         case kLanguage:
         case kAbout:
@@ -1149,6 +1205,8 @@ class SaveSync final : public app::Concept
             return lang::t("Restaurer", "Restore");
         case kExport:
             return lang::t("Exporter", "Export");
+        case kRemotes:
+            return lang::t("Configurer les distants", "Configure remotes");
         case kResolve:
             return lang::t("Résoudre", "Resolve");
         case kGC:
@@ -1268,6 +1326,9 @@ class SaveSync final : public app::Concept
                 feedback.play(audio::Cue::modal_open);
             }
             break;
+        case kRemotes:
+            open_remotes(feedback, "");
+            break;
         case kResolve:
             open_resolve(feedback);
             break;
@@ -1304,6 +1365,437 @@ class SaveSync final : public app::Concept
             break;
         default:
             break;
+        }
+    }
+
+    // ---- clavier à l'écran / configuration des distants -------------------
+    void configure_prompt()
+    {
+        prompt_.style.theme = ui::default_theme();
+        prompt_.style.width = 1000.0f;
+        prompt_.style.done_label = lang::t("Valider", "Confirm");
+        prompt_.style.cancel_label = lang::t("Annuler", "Cancel");
+        prompt_.style.max_length = 240;
+        prompt_.style.auto_capital = false;
+        prompt_.style.trim = true;
+        prompt_.style.empty_error = lang::t("Champ requis", "Required field");
+        prompt_.keyboard.style.bindings = ui::KeyboardBindings::standard();
+        prompt_.keyboard.style.space_label = lang::t("Espace", "Space");
+        prompt_.keyboard.style.done_label = lang::t("Valider", "Confirm");
+        prompt_.set_bounds({0.0f, 0.0f, gfx::kVirtualWidth, gfx::kVirtualHeight});
+    }
+
+    std::vector<int> remote_fields() const
+    {
+        if (std::strcmp(remote_draft_.kind, "folder") == 0)
+            return {rName, rPath};
+        if (std::strcmp(remote_draft_.kind, "webdav") == 0)
+            return {rName, rUrl, rUser, rPass, rPrefix};
+        return {rName, rEndpoint, rBucket, rRegion, rAccess, rSecret, rPrefix, rPathStyle};
+    }
+
+    std::string remote_kind_label(const char *kind) const
+    {
+        if (std::strcmp(kind, "folder") == 0)
+            return lang::t("Dossier", "Folder");
+        if (std::strcmp(kind, "webdav") == 0)
+            return "WebDAV";
+        return "S3";
+    }
+
+    const char *remote_field_label(int id) const
+    {
+        switch (id)
+        {
+        case rName:
+            return lang::t("Nom", "Name");
+        case rPath:
+            return lang::t("Chemin", "Path");
+        case rUrl:
+            return "URL";
+        case rUser:
+            return lang::t("Utilisateur", "Username");
+        case rPass:
+            return lang::t("Mot de passe", "Password");
+        case rPrefix:
+            return lang::t("Préfixe", "Prefix");
+        case rEndpoint:
+            return "Endpoint";
+        case rBucket:
+            return "Bucket";
+        case rRegion:
+            return lang::t("Région", "Region");
+        case rAccess:
+            return "Access key";
+        case rSecret:
+            return "Secret key";
+        case rPathStyle:
+            return "Path-style (1/0)";
+        default:
+            return "";
+        }
+    }
+
+    const char *remote_field_hint(int id) const
+    {
+        switch (id)
+        {
+        case rName:
+            return lang::t("ex. nas-salon", "e.g. home-nas");
+        case rPath:
+            return "/mnt/nas/ps5sync";
+        case rUrl:
+            return "http://192.168.1.10:8080/remote.php/dav/files/moi";
+        case rUser:
+            return "utilisateur";
+        case rPass:
+            return "mot de passe";
+        case rPrefix:
+            return "ps5sync";
+        case rEndpoint:
+            return "http://192.168.1.10:9000";
+        case rBucket:
+            return "ps5sync";
+        case rRegion:
+            return "us-east-1";
+        case rAccess:
+            return "ps5sync";
+        case rSecret:
+            return "secret";
+        case rPathStyle:
+            return "1";
+        default:
+            return "";
+        }
+    }
+
+    std::string remote_field_value(int id) const
+    {
+        switch (id)
+        {
+        case rName:
+            return remote_draft_.name;
+        case rPath:
+            return remote_draft_.path;
+        case rUrl:
+            return remote_draft_.url;
+        case rUser:
+            return remote_draft_.username;
+        case rPass:
+            return remote_draft_.password;
+        case rPrefix:
+            return remote_draft_.prefix;
+        case rEndpoint:
+            return remote_draft_.endpoint;
+        case rBucket:
+            return remote_draft_.bucket;
+        case rRegion:
+            return remote_draft_.region;
+        case rAccess:
+            return remote_draft_.access_key;
+        case rSecret:
+            return remote_draft_.secret_key;
+        case rPathStyle:
+            return remote_draft_.path_style ? "1" : "0";
+        default:
+            return "";
+        }
+    }
+
+    bool remote_field_set(int id, const std::string &value)
+    {
+        switch (id)
+        {
+        case rName:
+            std::snprintf(remote_draft_.name, sizeof(remote_draft_.name), "%s", value.c_str());
+            return true;
+        case rPath:
+            std::snprintf(remote_draft_.path, sizeof(remote_draft_.path), "%s", value.c_str());
+            return true;
+        case rUrl:
+            std::snprintf(remote_draft_.url, sizeof(remote_draft_.url), "%s", value.c_str());
+            return true;
+        case rUser:
+            std::snprintf(remote_draft_.username, sizeof(remote_draft_.username), "%s", value.c_str());
+            return true;
+        case rPass:
+            std::snprintf(remote_draft_.password, sizeof(remote_draft_.password), "%s", value.c_str());
+            return true;
+        case rPrefix:
+            std::snprintf(remote_draft_.prefix, sizeof(remote_draft_.prefix), "%s", value.c_str());
+            return true;
+        case rEndpoint:
+            std::snprintf(remote_draft_.endpoint, sizeof(remote_draft_.endpoint), "%s", value.c_str());
+            return true;
+        case rBucket:
+            std::snprintf(remote_draft_.bucket, sizeof(remote_draft_.bucket), "%s", value.c_str());
+            return true;
+        case rRegion:
+            std::snprintf(remote_draft_.region, sizeof(remote_draft_.region), "%s", value.c_str());
+            return true;
+        case rAccess:
+            std::snprintf(remote_draft_.access_key, sizeof(remote_draft_.access_key), "%s", value.c_str());
+            return true;
+        case rSecret:
+            std::snprintf(remote_draft_.secret_key, sizeof(remote_draft_.secret_key), "%s", value.c_str());
+            return true;
+        case rPathStyle:
+            if (value == "1" || value == "true" || value == "yes")
+                remote_draft_.path_style = 1;
+            else if (value == "0" || value == "false" || value == "no")
+                remote_draft_.path_style = 0;
+            else
+                return false;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void start_remote_field(int field_index, app::Feedback &feedback)
+    {
+        const std::vector<int> fields = remote_fields();
+        if (field_index < 0 || field_index >= static_cast<int>(fields.size()))
+            return;
+        const int id = fields[static_cast<std::size_t>(field_index)];
+        remote_edit_field_ = field_index;
+        prompt_.style.password = id == rPass || id == rSecret;
+        prompt_.style.allow_empty = true;
+        prompt_.field.set_error("");
+        prompt_.set_title(lang::t("Distant ", "Remote ") + remote_kind_label(remote_draft_.kind) +
+                          " - " + remote_field_label(id));
+        prompt_.field.set_placeholder(remote_field_hint(id));
+        prompt_kind_ = PromptKind::remote_field;
+        prompt_return_ = Layer::remotes;
+        prompt_.open(feedback, remote_field_value(id));
+        layer_ = Layer::prompt;
+    }
+
+    void update_prompt(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (!prompt_.is_open())
+        {
+            layer_ = prompt_return_;
+            prompt_return_ = Layer::none;
+            return;
+        }
+        if (input.is_pressed(Action::page_prev))
+        {
+            prompt_.field.clear();
+            feedback.play(audio::Cue::erase);
+            return;
+        }
+        const ui::Event event = prompt_.handle(input, feedback);
+        if (event == ui::Event::cancelled)
+        {
+            layer_ = prompt_return_;
+            prompt_return_ = Layer::none;
+            return;
+        }
+        if (event != ui::Event::activated)
+            return;
+        const std::string wanted = prompt_.text();
+        const std::vector<int> fields = remote_fields();
+        const int id = remote_edit_field_ >= 0 && remote_edit_field_ < static_cast<int>(fields.size())
+                           ? fields[static_cast<std::size_t>(remote_edit_field_)]
+                           : rName;
+        if (prompt_kind_ == PromptKind::remote_field && !remote_field_set(id, wanted))
+        {
+            prompt_.field.set_error(id == rPathStyle ? lang::t("Valeur 0 ou 1 attendue", "Expected 0 or 1")
+                                                     : lang::t("Champ invalide", "Invalid field"));
+            prompt_.open(feedback, wanted);
+            layer_ = prompt_return_;
+            return;
+        }
+        layer_ = prompt_return_;
+        prompt_return_ = Layer::none;
+        feedback.play(audio::Cue::select);
+    }
+
+    void refresh_remotes_list()
+    {
+        remotes_.clear();
+        bridge_remote_t list[CFG_MAX_REMOTES];
+        int total = 0;
+        const int n = ps5sync_ui_remote_list(list, CFG_MAX_REMOTES, &total);
+        remotes_.assign(list, list + std::max(0, std::min(n, static_cast<int>(CFG_MAX_REMOTES))));
+    }
+
+    void open_remotes(app::Feedback &feedback, const std::string &focus_name)
+    {
+        refresh_remotes_list();
+        remote_form_ = false;
+        remote_focus_ = 0;
+        if (!focus_name.empty())
+        {
+            for (std::size_t i = 0; i < remotes_.size(); ++i)
+            {
+                if (focus_name == remotes_[i].name)
+                {
+                    remote_focus_ = 3 + static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        layer_ = Layer::remotes;
+        feedback.play(audio::Cue::modal_open);
+    }
+
+    void open_remote_form(int kind_index, const bridge_remote_t *existing, app::Feedback &feedback)
+    {
+        std::memset(&remote_draft_, 0, sizeof(remote_draft_));
+        if (existing != nullptr)
+        {
+            remote_draft_ = *existing;
+            remote_original_name_ = existing->name;
+        }
+        else
+        {
+            const char *kind = kind_index == 0 ? "folder" : (kind_index == 1 ? "webdav" : "s3");
+            std::snprintf(remote_draft_.kind, sizeof(remote_draft_.kind), "%s", kind);
+            std::snprintf(remote_draft_.prefix, sizeof(remote_draft_.prefix), "ps5sync");
+            std::snprintf(remote_draft_.region, sizeof(remote_draft_.region), "us-east-1");
+            remote_draft_.path_style = 1;
+            remote_draft_.verify_tls = 1;
+            remote_original_name_.clear();
+        }
+        remote_form_ = true;
+        remote_field_focus_ = 0;
+        feedback.play(audio::Cue::select);
+    }
+
+    int remote_field_count() const
+    {
+        return static_cast<int>(remote_fields().size());
+    }
+
+    void save_remote_form(app::Feedback &feedback)
+    {
+        char result[256] = "";
+        if (ps5sync_ui_remote_save(&remote_draft_,
+                                   remote_original_name_.empty() ? "" : remote_original_name_.c_str(),
+                                   result, sizeof(result)) == 0)
+        {
+            char text[160];
+            std::snprintf(text, sizeof(text), lang::t("Distant « %s » enregistré", "Remote “%s” saved"),
+                          result);
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::complete);
+            refresh_remotes_list();
+            refresh_snapshot(false);
+            remote_form_ = false;
+            remote_focus_ = std::min(remote_focus_, std::max(0, 3 + static_cast<int>(remotes_.size()) - 1));
+            layer_ = Layer::remotes;
+        }
+        else
+        {
+            show_toast(result[0] ? result : lang::t("Enregistrement impossible", "Save failed"), kDanger);
+            feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+        }
+    }
+
+    void delete_remote(const bridge_remote_t &remote, app::Feedback &feedback)
+    {
+        char result[128] = "";
+        if (ps5sync_ui_remote_delete(remote.name, result, sizeof(result)) == 0)
+        {
+            char text[160];
+            std::snprintf(text, sizeof(text), lang::t("Distant « %s » supprimé", "Remote “%s” deleted"),
+                          remote.name);
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::erase, 0.95f);
+            refresh_remotes_list();
+            refresh_snapshot(false);
+            const int max_focus = std::max(0, 3 + static_cast<int>(remotes_.size()) - 1);
+            remote_focus_ = std::min(remote_focus_, max_focus);
+        }
+        else
+        {
+            show_toast(result[0] ? result : lang::t("Suppression impossible", "Delete failed"), kDanger);
+            deny(feedback);
+        }
+    }
+
+    void update_remotes(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (remote_form_)
+        {
+            const int count = remote_field_count();
+            if (input.nav == Direction::up || input.nav == Direction::down)
+            {
+                const int next = remote_field_focus_ + (input.nav == Direction::down ? 1 : -1);
+                if (next >= 0 && next < count)
+                {
+                    remote_field_focus_ = next;
+                    feedback.play(audio::Cue::focus,
+                                  std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                                  ui::pan_for_x(960.0f));
+                }
+                else if (!input.nav_repeat)
+                {
+                    refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+                }
+            }
+            if (input.is_pressed(Action::confirm))
+            {
+                start_remote_field(remote_field_focus_, feedback);
+            }
+            else if (input.is_pressed(Action::west))
+            {
+                save_remote_form(feedback);
+            }
+            else if (input.is_pressed(Action::back))
+            {
+                remote_form_ = false;
+                feedback.play(audio::Cue::back);
+            }
+            else if (input.is_pressed(Action::menu))
+            {
+                deny(feedback);
+            }
+            return;
+        }
+        const int count = 3 + static_cast<int>(remotes_.size());
+        if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            const int next = remote_focus_ + (input.nav == Direction::down ? 1 : -1);
+            if (next >= 0 && next < count)
+            {
+                remote_focus_ = next;
+                feedback.play(audio::Cue::focus,
+                              std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                              ui::pan_for_x(960.0f));
+            }
+            else if (!input.nav_repeat)
+            {
+                refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+            }
+        }
+        if (input.is_pressed(Action::confirm))
+        {
+            if (remote_focus_ < 3)
+                open_remote_form(remote_focus_, nullptr, feedback);
+            else if (remote_focus_ - 3 < static_cast<int>(remotes_.size()))
+                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+        }
+        else if (input.is_pressed(Action::north))
+        {
+            if (remote_focus_ >= 3 && remote_focus_ - 3 < static_cast<int>(remotes_.size()))
+                open_remote_form(-1, &remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+            else
+                deny(feedback);
+        }
+        else if (input.is_pressed(Action::west))
+        {
+            if (remote_focus_ >= 3 && remote_focus_ - 3 < static_cast<int>(remotes_.size()))
+                delete_remote(remotes_[static_cast<std::size_t>(remote_focus_ - 3)], feedback);
+            else
+                deny(feedback);
+        }
+        else if (input.is_pressed(Action::back) || input.is_pressed(Action::menu))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
         }
     }
 
@@ -1640,6 +2132,7 @@ class SaveSync final : public app::Concept
         gauge_fx_.update(dt, 5.0f);
         arrow_x_spring_.target = arrow_x();
         arrow_x_spring_.update(dt, calm ? 40.0f : 16.0f);
+        prompt_.update(dt);
     }
 
     // ---- dessin : écran ---------------------------------------------------
@@ -1801,7 +2294,7 @@ class SaveSync final : public app::Concept
             else if (place_enum() == Place::remotes)
             {
                 empty_title = lang::t("Aucun distant", "No remotes");
-                empty_body = lang::t("Configurez un distant depuis l'interface web.", "Configure a remote in the web interface.");
+                empty_body = lang::t("Appuyez sur X ou Options pour ajouter un distant.", "Press X or Options to add a remote.");
             }
             ui::text(list, fonts.semibold, empty_title, cx, kListTop + 380, 28, kInk,
                      gfx::Align::center);
@@ -2268,6 +2761,165 @@ class SaveSync final : public app::Concept
         pop_layer(list);
     }
 
+    void draw_remotes(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        if (remote_form_)
+        {
+            const std::vector<int> fields = remote_fields();
+            const int n = static_cast<int>(fields.size());
+            const float row_h = 70.0f;
+            const float panel_h = 190.0f + row_h * static_cast<float>(n);
+            const Rect panel{460, (1080.0f - panel_h) * 0.5f, 1000, panel_h};
+            push_layer(list, Layer::remotes, panel);
+            glass_panel(list, glass, panel, kDialogRadius);
+            const float x = panel.x + 40;
+            const float w = panel.w - 80;
+            const std::string heading =
+                (remote_original_name_.empty() ? lang::t("NOUVEAU DISTANT ", "NEW REMOTE ")
+                                               : lang::t("MODIFIER LE DISTANT ", "EDIT REMOTE ")) +
+                ui::upper(remote_kind_label(remote_draft_.kind));
+            ui::text(list, fonts.semibold, heading, x, panel.y + 56, 15, kAccent,
+                     gfx::Align::left, 3.0f);
+            const char *subtitle = lang::t("Distant de sauvegarde enregistré sur la PS5.",
+                                           "Save remote stored on the PS5.");
+            if (std::strcmp(remote_draft_.kind, "folder") == 0)
+                subtitle = lang::t("Dossier local, NAS ou USB monté accessible depuis la PS5.",
+                                   "Local folder, mounted NAS or USB accessible from the PS5.");
+            else if (std::strcmp(remote_draft_.kind, "webdav") == 0)
+                subtitle = lang::t("Serveur WebDAV/Nextcloud (HTTP en app native 4.xx).",
+                                   "WebDAV/Nextcloud server (HTTP in native 4.xx app).");
+            else
+                subtitle = lang::t("Compatible S3 : MinIO, Ceph, Backblaze, Scaleway…",
+                                   "S3 compatible: MinIO, Ceph, Backblaze, Scaleway…");
+            fit_text(list, fonts.regular, subtitle, x, panel.y + 94, 20, kInk.with_alpha(0.62f), w);
+            list.rounded_rect({panel.x + 24, panel.y + 118, panel.w - 48, 1}, 0,
+                              kWhite.with_alpha(0.1f));
+            for (int i = 0; i < n; ++i)
+            {
+                const int id = fields[static_cast<std::size_t>(i)];
+                const float y = panel.y + 140 + static_cast<float>(i) * row_h;
+                const float cy = y + row_h * 0.5f;
+                const bool focused = i == remote_field_focus_;
+                ui::text(list, focused ? fonts.semibold : fonts.regular, remote_field_label(id), x,
+                         cy + 7.0f, 21, kInk.with_alpha(focused ? 1.0f : 0.62f), gfx::Align::left);
+                const Rect box{x + 290, y + 10, w - 290, 50};
+                if (focused)
+                {
+                    Rect ring = box;
+                    ring.x += layer_nudge(Layer::remotes, true);
+                    ring.y += layer_nudge(Layer::remotes, false);
+                    list.glow(ring, kRadius + 2, 12, kAccent.with_alpha(0.16f));
+                    list.bordered_rect(ring, kRadius + 2, kAccent.with_alpha(0.14f), 2, kAccent);
+                }
+                else
+                {
+                    list.rounded_rect(box, kRadius + 2, kWhite.with_alpha(0.04f));
+                    list.bordered_rect(box, kRadius + 2, kClear, 1.5f, kWhite.with_alpha(0.1f));
+                }
+                const std::string value = remote_field_value(id);
+                const bool empty = value.empty();
+                const bool secret = id == rPass || id == rSecret;
+                const std::string shown = empty ? std::string(remote_field_hint(id))
+                                                : (secret ? std::string("********") : value);
+                const Color ink = empty ? kInk.with_alpha(0.34f)
+                                        : kInk.with_alpha(focused ? 1.0f : 0.86f);
+                fit_text(list, empty ? fonts.regular : fonts.mono, shown, box.x + 18,
+                         box.cy() + 7.5f, 22, ink, box.w - 36);
+            }
+            fit_text(list, fonts.regular,
+                     lang::t("Square enregistre · Confirmer modifie le champ · Croix annule.",
+                             "Square saves · Confirm edits the field · Cross cancels."),
+                     x, panel.y + panel.h - 32, 19, kInk.with_alpha(0.45f), w);
+            pop_layer(list);
+            return;
+        }
+        const Rect panel{460, 170, 1000, 580};
+        push_layer(list, Layer::remotes, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        const float x = panel.x + 40;
+        const float w = panel.w - 80;
+        ui::text(list, fonts.semibold, lang::t("DISTANTS DE SAUVEGARDE", "SAVE REMOTES"), x,
+                 panel.y + 56, 15, kAccent, gfx::Align::left, 3.0f);
+        fit_text(list, fonts.regular,
+                 lang::t("Dossier, WebDAV ou S3 — synchronisez vos sauvegardes vers votre stockage.",
+                         "Folder, WebDAV or S3 — sync your saves to your storage."),
+                 x, panel.y + 94, 21, kInk.with_alpha(0.65f), w);
+        list.rounded_rect({panel.x + 24, panel.y + 124, panel.w - 48, 1}, 0,
+                          kWhite.with_alpha(0.1f));
+        const int total = 3 + static_cast<int>(remotes_.size());
+        constexpr int kRemoteRows = 6;
+        const int first =
+            std::clamp(remote_focus_ - (kRemoteRows - 1), 0, std::max(0, total - kRemoteRows));
+        const float row_h = 64.0f;
+        const float top = panel.y + 140;
+        for (int r = 0; r < kRemoteRows; ++r)
+        {
+            const int i = first + r;
+            if (i >= total)
+                break;
+            const float y = top + static_cast<float>(r) * row_h;
+            const bool focused = i == remote_focus_;
+            const Rect row{panel.x + 24, y + 2, panel.w - 48, row_h - 6};
+            if (focused)
+            {
+                Rect ring = row;
+                ring.x += layer_nudge(Layer::remotes, true);
+                ring.y += layer_nudge(Layer::remotes, false);
+                list.glow(ring, kRadius + 2, 12, kAccent.with_alpha(0.14f));
+                list.bordered_rect(ring, kRadius + 2, kAccent.with_alpha(0.12f), 2, kAccent);
+            }
+            else
+            {
+                list.rounded_rect(row, kRadius + 2, kWhite.with_alpha(0.03f));
+            }
+            const float cy = row.cy();
+            const Color tint = focused ? kAccent : kInk.with_alpha(0.7f);
+            if (i < 3)
+                draw_icon(list, fsx::Kind::folder, panel.x + 62, cy, 30,
+                          tint_of(fsx::Kind::folder));
+            else
+                draw_drive(list, false, panel.x + 62, cy, 30, tint);
+            std::string title;
+            std::string detail;
+            if (i == 0)
+            {
+                title = lang::t("Nouveau distant dossier", "New folder remote");
+                detail = lang::t("Dossier local, NAS ou USB monté", "Local folder, mounted NAS or USB");
+            }
+            else if (i == 1)
+            {
+                title = lang::t("Nouveau distant WebDAV", "New WebDAV remote");
+                detail = lang::t("Nextcloud, ownCloud, serveur WebDAV", "Nextcloud, ownCloud, WebDAV server");
+            }
+            else if (i == 2)
+            {
+                title = lang::t("Nouveau distant S3", "New S3 remote");
+                detail = lang::t("MinIO, Ceph, Backblaze, Scaleway…", "MinIO, Ceph, Backblaze, Scaleway…");
+            }
+            else
+            {
+                const bridge_remote_t &remote = remotes_[static_cast<std::size_t>(i - 3)];
+                title = remote.name;
+                if (std::strcmp(remote.kind, "folder") == 0)
+                    detail = remote.path;
+                else if (std::strcmp(remote.kind, "webdav") == 0)
+                    detail = "WebDAV · " + std::string(remote.url);
+                else
+                    detail = "S3 · " + std::string(remote.endpoint) + " / " + std::string(remote.bucket);
+            }
+            fit_text(list, focused ? fonts.semibold : fonts.regular, title, panel.x + 98,
+                     cy - 2.0f, 24, kInk.with_alpha(focused ? 1.0f : 0.86f), w - 60);
+            fit_text(list, fonts.regular, detail, panel.x + 98, cy + 23.0f, 18,
+                     kInk.with_alpha(0.5f), w - 60);
+        }
+        fit_text(list, fonts.regular,
+                 lang::t("Les distants sont enregistrés dans /download0/ps5sync/config.ini.",
+                         "Remotes are stored in /download0/ps5sync/config.ini."),
+                 x, panel.y + panel.h - 30, 18, kInk.with_alpha(0.4f), w);
+        pop_layer(list);
+    }
+
     void draw_about(gfx::DrawList &list, std::uint32_t glass) const
     {
         const ui::Fonts &fonts = context_.fonts;
@@ -2389,11 +3041,22 @@ class SaveSync final : public app::Concept
             }
             else if (rows_.empty())
             {
-                const ui::Hint hints[] = {{ui::Button::options, "Menu"},
-                                          {ui::Button::back, lang::t("Retour", "Back")},
-                                          {ui::Button::dpad, lang::t("Lieux", "Places")}};
-                ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
-                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
+                if (place_enum() == Place::remotes)
+                {
+                    const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Configurer", "Configure")},
+                                              {ui::Button::options, "Menu"},
+                                              {ui::Button::back, lang::t("Retour", "Back")}};
+                    ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+                    draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
+                }
+                else
+                {
+                    const ui::Hint hints[] = {{ui::Button::options, "Menu"},
+                                              {ui::Button::back, lang::t("Retour", "Back")},
+                                              {ui::Button::dpad, lang::t("Lieux", "Places")}};
+                    ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+                    draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
+                }
             }
             else
             {
@@ -2427,6 +3090,35 @@ class SaveSync final : public app::Concept
                                       {ui::Button::triangle, lang::t("Exporter", "Export")},
                                       {ui::Button::back, lang::t("Fermer", "Close")}};
             ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+            break;
+        }
+        case Layer::remotes:
+        {
+            if (remote_form_)
+            {
+                const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Modifier", "Edit")},
+                                          {ui::Button::square, lang::t("Enregistrer", "Save")},
+                                          {ui::Button::back, lang::t("Annuler", "Cancel")}};
+                ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+            }
+            else
+            {
+                const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Choisir", "Choose")},
+                                          {ui::Button::triangle, lang::t("Modifier", "Edit")},
+                                          {ui::Button::square, lang::t("Supprimer", "Delete")},
+                                          {ui::Button::back, lang::t("Fermer", "Close")}};
+                ui::draw_hints(list, fonts, style, hints, 4, kRight, true);
+            }
+            break;
+        }
+        case Layer::prompt:
+        {
+            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Valider", "Confirm")},
+                                      {ui::Button::square, lang::t("Effacer", "Clear")},
+                                      {ui::Button::triangle, lang::t("Espace", "Space")},
+                                      {ui::Button::l1, lang::t("Tout effacer", "Clear all")},
+                                      {ui::Button::back, lang::t("Annuler", "Cancel")}};
+            ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
             break;
         }
         }
@@ -2492,6 +3184,17 @@ class SaveSync final : public app::Concept
     int resolve_choice_ = 0;
     tween::Spring resolve_pos_;
 
+    ui::InputPrompt prompt_;
+    PromptKind prompt_kind_ = PromptKind::none;
+    Layer prompt_return_ = Layer::none;
+    std::vector<bridge_remote_t> remotes_;
+    bool remote_form_ = false;
+    int remote_focus_ = 0;
+    int remote_field_focus_ = 0;
+    int remote_edit_field_ = 0;
+    bridge_remote_t remote_draft_{};
+    std::string remote_original_name_;
+
     int bar_count_ = 0;
     std::uint64_t bar_bytes_ = 0;
     tween::Spring bar_;
@@ -2502,6 +3205,7 @@ class SaveSync final : public app::Concept
     tween::Spring toast_;
 
     // Parcours de démonstration pour les captures hôte.
+#ifndef __PROSPERO__
     static constexpr app::TourStep kTour[] = {
         {0.6f, 0, Direction::none, "saves"},
         {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
@@ -2529,10 +3233,32 @@ class SaveSync final : public app::Concept
         {0.15f, 0, Direction::down},
         {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
         {0.4f, 0, Direction::none, "confirm"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.15f, 0, Direction::down},
+        {0.15f, 0, Direction::down},
+        {0.15f, 0, Direction::down},
+        {0.15f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "remotes"},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "remote_form"},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "remote_prompt"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, 0, Direction::down},
+        {0.15f, 0, Direction::down},
+        {0.15f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "remote_edit"},
     };
+#endif
 };
 
+#ifndef __PROSPERO__
 constexpr app::TourStep SaveSync::kTour[];
+#endif
 
 } // namespace
 
