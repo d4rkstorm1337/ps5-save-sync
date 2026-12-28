@@ -97,6 +97,7 @@ def api_request(token: str, method: str, path_or_url: str, payload: dict | None 
         with urllib.request.urlopen(req, timeout=120) as resp:
             body = resp.read()
             status = resp.status
+            ctype = resp.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
         try:
@@ -109,7 +110,6 @@ def api_request(token: str, method: str, path_or_url: str, payload: dict | None 
         raise RuntimeError(f"réseau GitHub indisponible: {e.reason}") from None
     if not body:
         return status, {}
-    ctype = resp.headers.get("Content-Type", "")
     if "json" in ctype:
         return status, json.loads(body.decode("utf-8"))
     return status, body.decode("utf-8", "replace")
