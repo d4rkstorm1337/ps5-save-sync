@@ -19,6 +19,29 @@ int app_init(app_t *app, const char *state_dir) {
     app_set_path(app, app->export_dir, sizeof(app->export_dir), "exports");
     app_set_path(app, app->stop_path, sizeof(app->stop_path), "stop");
     app_set_path(app, app->pid_path, sizeof(app->pid_path), "ps5sync.pid");
+#if defined(__PROSPERO__) && (defined(NATIVE_APP) || defined(PS5SYNC_UI))
+    /* /download0 est limite par downloadDataSize (256 Mio) : le depot CAS et les
+     * exports vont sur /data (accessible apres elevation Lapy) pour pouvoir
+     * stocker toutes les sauvegardes, meme volumineuses. Config/etat/journal
+     * restent dans /download0/ps5sync (petits et preservés entre versions). */
+    if (is_dir("/data") && mkdir_p("/data/ps5sync", 0755) == 0) {
+        char old_repo[PS5SYNC_PATH_MAX];
+        path_join(old_repo, sizeof(old_repo), app->state_dir, "repo");
+        snprintf(app->repo_path, sizeof(app->repo_path), "/data/ps5sync/repo");
+        snprintf(app->export_dir, sizeof(app->export_dir), "/data/ps5sync/exports");
+        /* libere l'ancien depot /download0 s'il ne contient aucun snapshot
+         * (objets orphelins d'un premier essai) pour ne pas saturer la zone. */
+        if (is_dir(old_repo)) {
+            char snapdir[PS5SYNC_PATH_MAX];
+            path_join(snapdir, sizeof(snapdir), old_repo, "snapshots");
+            strlist_t names;
+            strlist_init(&names);
+            if (list_dir(snapdir, &names, 1) == 0 && names.count == 0)
+                rm_rf(old_repo);
+            strlist_free(&names);
+        }
+    }
+#endif
     pthread_mutex_init(&app->mutex, NULL);
     pthread_mutex_init(&app->req_mutex, NULL);
     pthread_mutex_init(&app->cache_mutex, NULL);
@@ -223,6 +246,7 @@ void app_refresh_cache_locked(app_t *app) {
         d->size = s->size;
         d->files = s->files;
         d->updated_at = s->updated_at;
+        snprintf(d->error, sizeof(d->error), "%s", s->error);
     }
     for (int i = 0; i < app->cfg.n_remotes && snap.n_remotes < DASH_MAX_REMOTES; i++) {
         remote_cfg_t *r = &app->cfg.remotes[i];

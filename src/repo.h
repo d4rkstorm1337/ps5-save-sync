@@ -77,6 +77,7 @@ typedef struct {
 int repo_init(repo_t *repo, const char *root);
 int repo_put_object_bytes(repo_t *repo, const void *data, size_t len, char sha_out[65]);
 int repo_put_object_file(repo_t *repo, const char *src_path, const char *expected_sha);
+const char *repo_last_error(void);
 int repo_has_object(repo_t *repo, const char *sha);
 int repo_verify_object(repo_t *repo, const char *sha);
 void repo_object_path(repo_t *repo, const char *sha, char *out, size_t outsz);

@@ -785,6 +785,7 @@ class SaveSync final : public app::Concept
                 row.size = s.size;
                 row.files = s.files;
                 row.updated = s.updated_at;
+                row.error = s.error;
                 row.ps5 = std::strncmp(s.title_id, "PPSA", 4) == 0;
                 row.selected = std::find(selected_keys_.begin(), selected_keys_.end(), row.key) !=
                                selected_keys_.end();
@@ -1317,8 +1318,8 @@ class SaveSync final : public app::Concept
             {
                 open_confirm(ConfirmKind::restore_export, lang::t("Exporter cette sauvegarde ?", "Export this save?"),
                              row->title,
-                             lang::t("Un dossier d'export sera créé dans /download0/ps5sync/exports.",
-                                     "An export folder will be created in /download0/ps5sync/exports."),
+                             lang::t("Un dossier d'export sera créé dans le stockage de l'application.",
+                                     "An export folder will be created in the application storage."),
                              lang::t("Exporter", "Export"));
                 layer_ = Layer::confirm;
                 confirm_title_id_ = row->title_id;
@@ -2440,6 +2441,15 @@ class SaveSync final : public app::Concept
             fact(lang::t("Fichiers", "Files"), value, fonts.mono, ink);
             fact(lang::t("État", "State"), state_label(row.state), fonts.regular,
                  state_color(row.state));
+            if (row.error[0])
+            {
+                ui::text(list, fonts.regular, lang::t("Détail", "Detail"), x, y + 30, 20,
+                         kInk.with_alpha(0.5f));
+                fit_text(list, fonts.regular, row.error, x + w, y + 30, 18, kDanger, w - 70,
+                         gfx::Align::right);
+                list.rounded_rect({x, y + 45.5f, w, 1}, 0, kWhite.with_alpha(0.07f));
+                y += 46.0f;
+            }
             fact(lang::t("Source", "Source"), row.source[0] ? row.source : "—", fonts.regular, ink);
             format_datetime(row.updated, value, sizeof(value));
             fact(lang::t("Modifié", "Modified"), value, fonts.mono, ink);

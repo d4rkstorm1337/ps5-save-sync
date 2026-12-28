@@ -124,10 +124,24 @@ int ps5sync_ui_versions(const char *title, bridge_version_t *out, int max, int *
 int ps5sync_ui_restore(const char *title, const char *snapshot, const char *mode,
                        const char *files, char *result, int resultsz) {
     if (!g_started) ps5sync_ui_start();
+    char export_dest[PS5SYNC_PATH_MAX] = "";
+    if (mode && strcmp(mode, "export") == 0) {
+        char tag[16];
+        size_t si = 0;
+        for (size_t k = 0; snapshot && snapshot[k] && si + 1 < sizeof(tag) && si < 12; k++) {
+            char c = snapshot[k];
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'z'))
+                tag[si++] = c;
+        }
+        tag[si] = 0;
+        if (!tag[0]) snprintf(tag, sizeof(tag), "latest");
+        snprintf(export_dest, sizeof(export_dest), "%s/%s-%s", g_app.export_dir, title, tag);
+    }
     pthread_mutex_lock(&g_app.mutex);
     char res[1024] = "";
     int rc = sync_restore(&g_app.repo, &g_app.state, &g_app.cfg, title, snapshot, mode,
-                          files, NULL, res, sizeof(res));
+                          files, export_dest[0] ? export_dest : NULL, res, sizeof(res));
     if (rc == 0) {
         state_save(&g_app.state, g_app.state_path);
         app_refresh_cache_locked(&g_app);

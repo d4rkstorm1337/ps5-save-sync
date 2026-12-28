@@ -27,6 +27,7 @@ typedef struct {
     uint64_t size;
     int files;
     long long updated_at;
+    char error[256];
 } save_status_t;
 
 typedef struct {

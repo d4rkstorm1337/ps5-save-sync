@@ -20,6 +20,7 @@ typedef struct {
     uint64_t size;
     int files;
     long long updated_at;
+    char error[256];
 } dash_save_t;
 
 typedef struct {

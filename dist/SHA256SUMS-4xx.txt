@@ -1,2 +1,2 @@
-36801cfc049f858ce9474b9891b34fe6440b85bf264b9c8f1cd220b5663fbfaf  dist/PS5-Save-Sync-4xx.pkg
-53562398053ca895fa2b5da3884c64ee36fc20539bfa8fc1d6bd77e82683688a  dist/PS5-Save-Sync-4xx-appfolder.zip
+231f712c9b24f3f48a2689cb5eebcdeeff2bdc06dea2519c8b2416c0dbb338dd  dist/PS5-Save-Sync-4xx.pkg
+d686adeddc3917f6278d9430702e87997a7e76570b79d340207a1cca476e7616  dist/PS5-Save-Sync-4xx-appfolder.zip

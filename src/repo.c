@@ -406,21 +406,46 @@ int repo_put_object_bytes(repo_t *repo, const void *data, size_t len, char sha_o
     return 0;
 }
 
+static char g_repo_error[192] = "";
+const char *repo_last_error(void) { return g_repo_error; }
+
+static void repo_fail(const char *fmt, const char *detail, int code) {
+    snprintf(g_repo_error, sizeof(g_repo_error), fmt, detail ? detail : "?", code);
+}
+
 int repo_put_object_file(repo_t *repo, const char *src_path, const char *expected_sha) {
+    g_repo_error[0] = 0;
     char sha[65];
-    if (sha256_file_hex(src_path, sha) != 0) return -1;
-    if (expected_sha && strcmp(expected_sha, sha) != 0) return -1;
+    if (sha256_file_hex(src_path, sha) != 0) {
+        repo_fail("lecture source impossible: %s (%d)", src_path, errno);
+        return -1;
+    }
+    if (expected_sha && strcmp(expected_sha, sha) != 0) {
+        snprintf(g_repo_error, sizeof(g_repo_error), "source modifiee pendant la lecture");
+        return -1;
+    }
     if (!repo_has_object(repo, sha)) {
         char path[PS5SYNC_PATH_MAX];
         repo_object_path(repo, sha, path, sizeof(path));
-        if (mkdir_parents(path) != 0) return -1;
+        if (mkdir_parents(path) != 0) {
+            repo_fail("creation dossier objet impossible: %s (%d)", path, errno);
+            return -1;
+        }
         char tmp[PS5SYNC_PATH_MAX];
         static unsigned long ctr = 0;
         snprintf(tmp, sizeof(tmp), "%s.part.%d.%ld", path, (int)getpid(), (long)(now_ms() + (long)(ctr++)));
         FILE *in = fopen(src_path, "rb");
-        if (!in) return -1;
+        if (!in) {
+            repo_fail("ouverture source impossible: %s (%d)", src_path, errno);
+            return -1;
+        }
         FILE *out = fopen(tmp, "wb");
-        if (!out) { fclose(in); return -1; }
+        if (!out) {
+            int e = errno;
+            fclose(in);
+            repo_fail("creation temporaire impossible: %s (%d)", tmp, e);
+            return -1;
+        }
         unsigned char buf[8192]; size_t n; int err = 0;
         sha256_ctx_t ctx; sha256_init(&ctx);
         while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
@@ -433,8 +458,17 @@ int repo_put_object_file(repo_t *repo, const char *src_path, const char *expecte
         fclose(out);
         unsigned char d[32]; char check[65];
         sha256_final(&ctx, d); hex_encode(d, 32, check);
-        if (err || strcmp(check, sha) != 0) { unlink(tmp); return -1; }
-        if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+        if (err || strcmp(check, sha) != 0) {
+            repo_fail("ecriture objet impossible: %s (%d)", tmp, errno);
+            unlink(tmp);
+            return -1;
+        }
+        if (rename(tmp, path) != 0) {
+            int e = errno;
+            unlink(tmp);
+            repo_fail("renommage objet impossible: %s (%d)", path, e);
+            return -1;
+        }
     }
     return 0;
 }
@@ -488,16 +522,24 @@ int repo_export_object_to_file(repo_t *repo, const char *sha, const char *dest, 
 }
 
 int repo_write_manifest(repo_t *repo, manifest_t *m) {
+    g_repo_error[0] = 0;
     if (!title_id_valid(m->title_id)) return -1;
     manifest_compute_id(m);
     char dir[PS5SYNC_PATH_MAX], path[PS5SYNC_PATH_MAX];
     char rel[128];
     snprintf(rel, sizeof(rel), "snapshots/%s", m->title_id);
     path_join(dir, sizeof(dir), repo->root, rel);
-    if (mkdir_p(dir, 0755) != 0) return -1;
+    if (mkdir_p(dir, 0755) != 0) {
+        repo_fail("creation dossier snapshots impossible: %s (%d)", dir, errno);
+        return -1;
+    }
     snprintf(rel, sizeof(rel), "snapshots/%s/%s.manifest", m->title_id, m->snapshot_id);
     path_join(path, sizeof(path), repo->root, rel);
-    return manifest_write_file(path, m);
+    if (manifest_write_file(path, m) != 0) {
+        repo_fail("ecriture manifeste impossible: %s (%d)", path, errno);
+        return -1;
+    }
+    return 0;
 }
 
 int repo_load_manifest_path(const char *path, manifest_t *out) {

@@ -311,6 +311,12 @@ static int push_snapshot(syncc_t *ctx, const manifest_t *m, int *remotes_ok_coun
     return successes;
 }
 
+static void set_status_error(save_status_list_t *list, const char *error) {
+    if (list->count <= 0) return;
+    snprintf(list->items[list->count - 1].error,
+             sizeof(list->items[list->count - 1].error), "%s", error ? error : "");
+}
+
 static void add_status(save_status_list_t *list, const found_title_t *found, const tree_t *tree,
                        const char *source_id, const char *state) {
     save_status_t s;
@@ -351,7 +357,9 @@ static int create_or_reuse_snapshot(syncc_t *ctx, const source_entry_t *src, con
         char full[PS5SYNC_PATH_MAX];
         path_join(full, sizeof(full), found->dir, f->path);
         if (repo_put_object_file(ctx->repo, full, f->sha256) != 0) {
-            if (err) snprintf(err, errsz, "objet %s illisible/ecriture CAS impossible", f->path);
+            const char *why = repo_last_error();
+            if (err) snprintf(err, errsz, "objet %s : %s", f->path,
+                              why[0] ? why : "ecriture CAS impossible");
             return -1;
         }
     }
@@ -382,8 +390,10 @@ static int create_or_reuse_snapshot(syncc_t *ctx, const source_entry_t *src, con
     snprintf(m.meta_title_id, sizeof(m.meta_title_id), "%s", found->meta.title_id);
     manifest_compute_id(&m);
     if (repo_write_manifest(ctx->repo, &m) != 0) {
+        const char *why = repo_last_error();
         manifest_free(&m);
-        if (err) snprintf(err, errsz, "ecriture du manifeste impossible");
+        if (err) snprintf(err, errsz, "manifeste : %s",
+                          why[0] ? why : "ecriture impossible");
         return -1;
     }
     if (local_only) state_mark_local_only(ctx->state, m.snapshot_id, label);
@@ -438,6 +448,7 @@ static void sync_one(syncc_t *ctx, const source_entry_t *src, const found_title_
                                      "auto", 0, &snap, err, sizeof(err)) != 0) {
             summary_error(ctx, "snapshot %s impossible : %s", title, err);
             add_status(status_out, found, &tree, src->id, "error");
+            set_status_error(status_out, err);
             goto done;
         }
         int ok_count = 0;
@@ -470,11 +481,13 @@ static void sync_one(syncc_t *ctx, const source_entry_t *src, const found_title_
         if (sync_ensure_objects(ctx->repo, ctx->cfg, &head, err, sizeof(err)) != 0) {
             summary_error(ctx, "objets distants de %s indisponibles : %s", title, err);
             add_status(status_out, found, &tree, src->id, "error");
+            set_status_error(status_out, err);
             goto done;
         }
         if (source_apply_manifest(ctx->repo, &head, src->root, title, NULL, NULL, err, sizeof(err)) != 0) {
             summary_error(ctx, "application de %s sur %s impossible : %s", title, src->id, err);
             add_status(status_out, found, &tree, src->id, "error");
+            set_status_error(status_out, err);
             goto done;
         }
         state_set_base(ctx->state, src->id, title, head.snapshot_id);
