@@ -75,6 +75,13 @@ void ps5sync_ui_start(void) {
     http_global_init();
     web_init(&g_app, g_app.port);
     pthread_mutex_lock(&g_app.mutex);
+    save_status_list_t quick;
+    if (sync_scan_quick(&g_app.cfg, &quick) == 0) {
+        save_status_list_free(&g_app.last_status);
+        g_app.last_status = quick;
+    } else {
+        save_status_list_free(&quick);
+    }
     app_refresh_cache_locked(&g_app);
     pthread_mutex_unlock(&g_app.mutex);
     pthread_t t1, t2;

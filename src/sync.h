@@ -42,6 +42,8 @@ void save_status_list_add(save_status_list_t *list, const save_status_t *item);
 
 int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
              sync_summary_t *summary, save_status_list_t *status_out);
+/* Scan rapide sans hachage : remplit l'UI immediatement avant la synchro. */
+int sync_scan_quick(const app_config_t *cfg, save_status_list_t *status_out);
 
 int sync_resolve(repo_t *repo, state_t *state, app_config_t *cfg,
                  const char *title_id, const char *source_name, const char *keep,

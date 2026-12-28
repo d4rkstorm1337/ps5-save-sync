@@ -474,9 +474,9 @@ int main()
         };
         const int home_ok = ::stat("/user/home", &home_stat) == 0 ? 1 : 0;
         char diag[220];
-        std::snprintf(diag, sizeof(diag), "%s=%d /user/home=%d",
-                      elev == elevation::Status::ok ? "Lapy OK" : "Lapy KO",
-                      static_cast<int>(elev), home_ok);
+        std::snprintf(diag, sizeof(diag), "Lapy %s (code %d) · /user/home %s",
+                      elev == elevation::Status::ok ? "OK" : "erreur",
+                      static_cast<int>(elev), home_ok ? "accessible" : "inaccessible");
         ps5sync_ui_set_diag(diag);
         if (std::FILE *boot = std::fopen("/download0/ps5sync/boot.log", "a"))
         {

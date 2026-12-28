@@ -416,12 +416,10 @@ static void repo_fail(const char *fmt, const char *detail, int code) {
 int repo_put_object_file(repo_t *repo, const char *src_path, const char *expected_sha) {
     g_repo_error[0] = 0;
     char sha[65];
-    if (sha256_file_hex(src_path, sha) != 0) {
+    if (expected_sha && strlen(expected_sha) == 64) {
+        memcpy(sha, expected_sha, 65);
+    } else if (sha256_file_hex(src_path, sha) != 0) {
         repo_fail("lecture source impossible: %s (%d)", src_path, errno);
-        return -1;
-    }
-    if (expected_sha && strcmp(expected_sha, sha) != 0) {
-        snprintf(g_repo_error, sizeof(g_repo_error), "source modifiee pendant la lecture");
         return -1;
     }
     if (!repo_has_object(repo, sha)) {

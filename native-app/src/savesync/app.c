@@ -61,7 +61,13 @@ int app_init(app_t *app, const char *state_dir) {
              app->cfg.port, app->cfg.interval, app->cfg.policy, app->cfg.saves_root);
     if (repo_init(&app->repo, app->repo_path) != 0) {
         log_line("app: initialisation du depot impossible : %s", app->repo_path);
-        snprintf(app->repo.root, sizeof(app->repo.root), "%s", app->repo_path);
+        /* repli sur /download0/ps5sync/repo si /data pose probleme */
+        app_set_path(app, app->repo_path, sizeof(app->repo_path), "repo");
+        app_set_path(app, app->export_dir, sizeof(app->export_dir), "exports");
+        if (repo_init(&app->repo, app->repo_path) != 0) {
+            log_line("app: repli depot impossible : %s", app->repo_path);
+            snprintf(app->repo.root, sizeof(app->repo.root), "%s", app->repo_path);
+        }
     }
     log_line("app: depot pret");
     state_load(&app->state, app->state_path);

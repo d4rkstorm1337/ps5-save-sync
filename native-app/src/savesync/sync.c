@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define MAX_REMOTES CFG_MAX_REMOTES
@@ -1105,6 +1106,72 @@ int sync_restore(repo_t *repo, state_t *state, app_config_t *cfg,
                    snap.snapshot_id, dest, created);
     snprintf(result, resultsz, "%s|%d|%d", dest, created, skipped);
     manifest_free(&snap);
+    return 0;
+}
+
+/* ------------------------------------------------------- quick scan UI */
+static void quick_scan_dir(const char *root, uint64_t *size, int *files, long long *mtime_sec) {
+    strlist_t names;
+    strlist_init(&names);
+    if (list_dir(root, &names, 1) != 0) {
+        strlist_free(&names);
+        return;
+    }
+    for (int i = 0; i < names.count; i++) {
+        const char *name = names.items[i];
+        if (str_startswith(name, ".ps5sync-")) continue;
+        char full[PS5SYNC_PATH_MAX];
+        path_join(full, sizeof(full), root, name);
+        struct stat st;
+        if (lstat(full, &st) != 0) continue;
+        if (S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) {
+            quick_scan_dir(full, size, files, mtime_sec);
+        } else if (S_ISREG(st.st_mode)) {
+            (*files)++;
+            *size += (uint64_t)st.st_size;
+            if ((long long)st.st_mtime > *mtime_sec) *mtime_sec = (long long)st.st_mtime;
+        }
+    }
+    strlist_free(&names);
+}
+
+int sync_scan_quick(const app_config_t *cfg, save_status_list_t *status_out) {
+    save_status_list_init(status_out);
+    source_list_t sources;
+    if (source_discover(cfg->saves_root, &sources) != 0) {
+        source_list_free(&sources);
+        return -1;
+    }
+    for (int si = 0; si < sources.count; si++) {
+        found_list_t found;
+        if (source_scan(&sources.items[si], &found) != 0) {
+            found_list_free(&found);
+            continue;
+        }
+        for (int t = 0; t < found.count; t++) {
+            save_status_t s;
+            memset(&s, 0, sizeof(s));
+            snprintf(s.title_id, sizeof(s.title_id), "%s", found.items[t].title_id);
+            snprintf(s.name, sizeof(s.name), "%s",
+                     found.items[t].meta.title[0] ? found.items[t].meta.title
+                                                  : found.items[t].title_id);
+            snprintf(s.app_ver, sizeof(s.app_ver), "%s", found.items[t].meta.app_ver);
+            snprintf(s.category, sizeof(s.category), "%s", found.items[t].meta.category);
+            snprintf(s.source, sizeof(s.source), "%s", sources.items[si].id);
+            snprintf(s.state, sizeof(s.state), "pending");
+            uint64_t size = 0;
+            int files = 0;
+            long long mtime = 0;
+            quick_scan_dir(found.items[t].dir, &size, &files, &mtime);
+            s.size = size;
+            s.files = files;
+            s.updated_at = mtime;
+            save_status_list_add(status_out, &s);
+        }
+        found_list_free(&found);
+    }
+    source_list_free(&sources);
     return 0;
 }
 
