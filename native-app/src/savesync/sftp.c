@@ -124,7 +124,7 @@ static int sftp_connect_session(remote_t *r) {
     char host[256];
     char base[1024];
     int port = 22;
-    remote_parse_endpoint(r->cfg.url, 22, r->cfg.prefix, host, sizeof(host), &port,
+    remote_parse_endpoint(r->cfg.url, r->cfg.port > 0 ? r->cfg.port : 22, r->cfg.prefix, host, sizeof(host), &port,
                           base, sizeof(base));
     if (!host[0]) {
         sftp_set_err(r, "serveur SFTP requis");

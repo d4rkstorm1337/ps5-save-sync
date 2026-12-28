@@ -103,7 +103,7 @@ static int ftp_connect_session(remote_t *r) {
     if (r->session) return 0;
     ftp_session_t *s = xcalloc(1, sizeof(*s));
     s->fd = -1;
-    remote_parse_endpoint(r->cfg.url, 21, r->cfg.prefix, s->host, sizeof(s->host),
+    remote_parse_endpoint(r->cfg.url, r->cfg.port > 0 ? r->cfg.port : 21, r->cfg.prefix, s->host, sizeof(s->host),
                           &s->port, s->base, sizeof(s->base));
     if (!s->host[0]) {
         ftp_set_err(r, "serveur FTP requis");

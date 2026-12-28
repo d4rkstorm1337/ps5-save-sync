@@ -81,6 +81,10 @@ static void apply_kv_remote(remote_cfg_t *r, const char *key, const char *val) {
     else if (strcmp(key, "username") == 0) snprintf(r->username, sizeof(r->username), "%s", val);
     else if (strcmp(key, "password") == 0) snprintf(r->password, sizeof(r->password), "%s", val);
     else if (strcmp(key, "prefix") == 0) snprintf(r->prefix, sizeof(r->prefix), "%s", val);
+    else if (strcmp(key, "port") == 0) {
+        int pv = atoi(val);
+        if (pv > 0 && pv <= 65535) r->port = pv;
+    }
     else if (strcmp(key, "endpoint") == 0) snprintf(r->endpoint, sizeof(r->endpoint), "%s", val);
     else if (strcmp(key, "bucket") == 0) snprintf(r->bucket, sizeof(r->bucket), "%s", val);
     else if (strcmp(key, "region") == 0) snprintf(r->region, sizeof(r->region), "%s", val);
@@ -257,6 +261,8 @@ int config_save_text(const char *path, const app_config_t *cfg) {
             sb_printf(&out, "path=%s\n", r->path);
         } else if (r->kind == REMOTE_WEBDAV || r->kind == REMOTE_FTP || r->kind == REMOTE_SFTP) {
             sb_printf(&out, "url=%s\n", r->url);
+            if (r->kind == REMOTE_FTP || r->kind == REMOTE_SFTP)
+                sb_printf(&out, "port=%d\n", r->port > 0 ? r->port : (r->kind == REMOTE_FTP ? 21 : 22));
             sb_printf(&out, "username=%s\n", r->username);
             sb_printf(&out, "password=%s\n", r->password);
             sb_printf(&out, "prefix=%s\n", r->prefix);

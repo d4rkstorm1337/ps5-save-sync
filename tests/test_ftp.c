@@ -255,9 +255,8 @@ static void test_ftp(void) {
     memset(&cfg, 0, sizeof(cfg));
     cfg.kind = REMOTE_FTP;
     snprintf(cfg.name, sizeof(cfg.name), "ftp-test");
-    char url[128];
-    snprintf(url, sizeof(url), "ftp://127.0.0.1:%d", srv.port);
-    snprintf(cfg.url, sizeof(cfg.url), "%s", url);
+    snprintf(cfg.url, sizeof(cfg.url), "127.0.0.1");
+    cfg.port = srv.port;
     snprintf(cfg.username, sizeof(cfg.username), "user");
     snprintf(cfg.password, sizeof(cfg.password), "pass");
     snprintf(cfg.prefix, sizeof(cfg.prefix), "ps5sync");

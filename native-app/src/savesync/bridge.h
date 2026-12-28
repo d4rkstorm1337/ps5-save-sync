@@ -10,6 +10,7 @@ extern "C" {
 typedef struct {
     char name[48];
     char kind[16];
+    int port;
     char path[PS5SYNC_PATH_MAX];
     char url[512];
     char username[128];

@@ -385,6 +385,7 @@ enum RemoteField : int
     rName,
     rPath,
     rUrl,
+    rPort,
     rUser,
     rPass,
     rPrefix,
@@ -1394,9 +1395,10 @@ class SaveSync final : public app::Concept
     {
         if (std::strcmp(remote_draft_.kind, "folder") == 0)
             return {rName, rPath};
-        if (std::strcmp(remote_draft_.kind, "webdav") == 0 ||
-            std::strcmp(remote_draft_.kind, "ftp") == 0 ||
+        if (std::strcmp(remote_draft_.kind, "ftp") == 0 ||
             std::strcmp(remote_draft_.kind, "sftp") == 0)
+            return {rName, rUrl, rPort, rUser, rPass, rPrefix};
+        if (std::strcmp(remote_draft_.kind, "webdav") == 0)
             return {rName, rUrl, rUser, rPass, rPrefix};
         return {rName, rEndpoint, rBucket, rRegion, rAccess, rSecret, rPrefix, rPathStyle};
     }
@@ -1427,6 +1429,8 @@ class SaveSync final : public app::Concept
                 std::strcmp(remote_draft_.kind, "sftp") == 0)
                 return lang::t("Serveur", "Server");
             return "URL";
+        case rPort:
+            return "Port";
         case rUser:
             return lang::t("Utilisateur", "Username");
         case rPass:
@@ -1462,11 +1466,12 @@ class SaveSync final : public app::Concept
         case rPath:
             return "/mnt/nas/ps5sync";
         case rUrl:
-            if (std::strcmp(remote_draft_.kind, "ftp") == 0)
-                return "192.168.1.10 ou 192.168.1.10:2121";
-            if (std::strcmp(remote_draft_.kind, "sftp") == 0)
-                return "192.168.1.10 ou 192.168.1.10:2222";
+            if (std::strcmp(remote_draft_.kind, "ftp") == 0 ||
+                std::strcmp(remote_draft_.kind, "sftp") == 0)
+                return "192.168.1.10";
             return "http://192.168.1.10:8080/remote.php/dav/files/moi";
+        case rPort:
+            return std::strcmp(remote_draft_.kind, "ftp") == 0 ? "21" : "22";
         case rUser:
             return "utilisateur";
         case rPass:
@@ -1500,6 +1505,15 @@ class SaveSync final : public app::Concept
             return remote_draft_.path;
         case rUrl:
             return remote_draft_.url;
+        case rPort:
+        {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "%d",
+                          remote_draft_.port > 0
+                              ? remote_draft_.port
+                              : (std::strcmp(remote_draft_.kind, "ftp") == 0 ? 21 : 22));
+            return buf;
+        }
         case rUser:
             return remote_draft_.username;
         case rPass:
@@ -1536,6 +1550,27 @@ class SaveSync final : public app::Concept
         case rUrl:
             std::snprintf(remote_draft_.url, sizeof(remote_draft_.url), "%s", value.c_str());
             return true;
+        case rPort:
+        {
+            if (value.empty())
+            {
+                remote_draft_.port = 0;
+                return true;
+            }
+            int port = 0;
+            for (char c : value)
+            {
+                if (c < '0' || c > '9')
+                    return false;
+                port = port * 10 + (c - '0');
+                if (port > 65535)
+                    return false;
+            }
+            if (port <= 0)
+                return false;
+            remote_draft_.port = port;
+            return true;
+        }
         case rUser:
             std::snprintf(remote_draft_.username, sizeof(remote_draft_.username), "%s", value.c_str());
             return true;
@@ -1623,7 +1658,8 @@ class SaveSync final : public app::Concept
         if (prompt_kind_ == PromptKind::remote_field && !remote_field_set(id, wanted))
         {
             prompt_.field.set_error(id == rPathStyle ? lang::t("Valeur 0 ou 1 attendue", "Expected 0 or 1")
-                                                     : lang::t("Champ invalide", "Invalid field"));
+                                    : id == rPort ? lang::t("Port invalide (1 à 65535)", "Invalid port (1-65535)")
+                                                  : lang::t("Champ invalide", "Invalid field"));
             prompt_.open(feedback, wanted);
             layer_ = prompt_return_;
             return;
@@ -1680,6 +1716,7 @@ class SaveSync final : public app::Concept
             std::snprintf(remote_draft_.kind, sizeof(remote_draft_.kind), "%s", kind);
             std::snprintf(remote_draft_.prefix, sizeof(remote_draft_.prefix), "ps5sync");
             std::snprintf(remote_draft_.region, sizeof(remote_draft_.region), "us-east-1");
+            remote_draft_.port = kind_index == 3 ? 21 : (kind_index == 4 ? 22 : 0);
             remote_draft_.path_style = 1;
             remote_draft_.verify_tls = 1;
             remote_original_name_.clear();
