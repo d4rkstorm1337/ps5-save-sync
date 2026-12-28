@@ -329,7 +329,9 @@ ParameterBlocks build_parameter_blocks()
         if (counts[i] != 0)
             write_u64(result.data, result.offsets[i] + 8, counts[i]);
     }
-    write_u64(result.data, result.heap_size, std::numeric_limits<std::uint64_t>::max());
+    // OpenGL apps: the OpenGL runtime needs a bounded 256 MiB process heap
+    // (ps5-opengl native-app recipe); the boilerplate default is unbounded.
+    write_u64(result.data, result.heap_size, 0x10000000ULL);
     write_u32(result.data, result.heap_extended, 1);
     return result;
 }
@@ -859,7 +861,11 @@ Bytes write_executable(const Image &image, std::span<const Stub> stubs, const Op
             continue;
         copy_bytes(output, input.file_offset, input.data);
     }
-    const std::uint64_t relro_file = relro_origin(image, relro_start).file_offset;
+    // A mapped LOAD must preserve the address/file-offset residue at the
+    // hardware 16 KiB page size. The GOT is inside RELRO, not necessarily its
+    // beginning: the region starts at .data.rel.ro when that section exists.
+    const Section &relro_source = relro_origin(image, relro_start);
+    const std::uint64_t relro_file = relro_source.file_offset;
     copy_bytes(output, relro_file + process_address - relro_start, process_parameters);
     copy_bytes(output, relro_file + blocks_address - relro_start, blocks.data);
     copy_bytes(output, dynamic_file_at(string_address), dynamic_strings);
@@ -907,6 +913,14 @@ Bytes write_executable(const Image &image, std::span<const Stub> stubs, const Op
         {kProgramNote, 0, dynamic_file_at(note_address), note_address, note.size(), note.size(), 4},
         {kProgramNote, 0, tail_file, 0, tail_note.size(), 0, 4},
     }};
+    for (const ProgramHeader &header : headers)
+    {
+        if (header.type != kProgramLoad || header.flags == 0)
+            continue;
+        require(header.alignment != 0 &&
+                    header.offset % header.alignment == header.address % header.alignment,
+                "mapped LOAD has incongruent file offset and address");
+    }
     for (std::size_t i = 0; i < headers.size(); ++i)
         write_program_header(output, i, headers[i]);
 

@@ -48,11 +48,12 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
     sync (pas d'écrasement silencieux par la tête distante).
 - **Rétention / purge** : `gc` local et distant avec **tombstones** `pruned/<id>.manifest` pour que
   les autres appareils ne re-poussent pas les versions purgées.
-- **Dashboard TV natif sur la PS5 (application native 4.xx)** : thread VideoOut dédié
-  (`dashboard.cpp` + `demo_renderer.cpp`) qui affiche en 1920x1080 l'état de la synchro
-  (push/pull/à jour/conflits/erreurs), la dernière synchro, la politique, l'URL du dashboard web,
-  l'état des remotes, les sauvegardes CUSA/PPSA (nom, APP_VER, taille, fichiers, source, état
-  `À JOUR`/`EN ATTENTE`/`CONFLIT`/`ERREUR`) et les conflits à trancher — en plus du web UI.
+- **Interface PS5 native (application native 4.xx)** : écran OpenGL 1080p construit avec le
+  même kit visuel que `ps5-file-explorer` (`ps5-homebrew-ui`, thème sombre bleu-acier, polices
+  Inter, rail `EMPLACEMENTS`, liste `NOM / TYPE / TAILLE / DATE`, aperçu à droite, invites
+  manette et bandeau défilant). Elle pilote directement le moteur : liste des sauvegardes
+  CUSA/PPSA, conflits, distants, versions d'un titre, restauration/export, résolution de conflit,
+  synchronisation immédiate, nettoyage et à-propos — en plus du dashboard web.
 - **Dashboard web embarqué** (aucune dépendance externe, HTML/CSS/JS dans l'ELF) :
   - état des remotes, dernier bilan push/pull/conflits/erreurs ;
   - cartes de sauvegardes CUSA/PPSA, état (`synced`, `pending`, `conflict`, `error`) ;
@@ -100,12 +101,15 @@ dist/PS5-Save-Sync-4xx-appfolder.zip  # dossier de titre PPSA99011 pour installa
 dist/SHA256SUMS-4xx.txt
 ```
 
-Le build FPKG utilise le boilerplate natif PS5 (tools/tooling/runtime GPL-3.0-or-later,
-helper Lapy MIT) : `./build-native.sh` compile l'application native (`NATIVE_APP PS5_FW4XX`)
-avec `eboot.bin`, `sce_module/libc.prx`, `lapy.elf`, le dashboard TV VideoOut et
-`dashboard.cpp`, puis `ps5-pkgkit` fabrique et vérifie le `.pkg` 4.00. Le premier build télécharge
-les dépendances épinglées dans `native-app/deps.json` (cache local `.deps/`, ignoré par Git) ;
-le FPKG est ensuite vérifié par `ps5pkgkit.py verify`.
+Le build FPKG utilise le boilerplate natif PS5 et le kit `ps5-homebrew-ui` repris de
+`ps5-file-explorer` (GPL-3.0-or-later, helper Lapy MIT) : `./build-native.sh` recopie le coeur
+de synchro dans `native-app/src/savesync`, compile l'application native
+(`NATIVE_APP PS5SYNC_UI PS5_FW4XX`) avec `eboot.bin`, `sce_module/libc.prx`, `lapy.elf`, les
+polices/assets et l'écran OpenGL `src/concepts/savesync.cpp`, puis `ps5-pkgkit` fabrique et
+vérifie le `.pkg` 4.00. Le premier build télécharge les dépendances épinglées dans
+`native-app/deps.json` (cache local `native-app/.deps`, ignoré par Git) ; le FPKG est ensuite
+vérifié par `ps5pkgkit.py verify`. Un aperçu hôte des écrans est possible avec
+`cd native-app && USE_CCACHE=0 HUI_FONT_DIR=<dossier de polices> bash tools/host-snapshots.sh build/snapshots savesync`.
 
 > **Correctif lancement 4.xx (CE-100022-5)** : le FPKG est construit avec le layout **Kraken par
 > défaut**, **sans `--stored`**. L'ancien layout plat (`--stored`) produit l'erreur
@@ -140,10 +144,10 @@ Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync 
 
 L'application native apparaît sous le nom **PS5 Save Sync** (titre `PPSA99011`, FW requis 4.00).
 Elle utilise `/download0/ps5sync` comme dossier d'état (sandbox), demande l'élévation fichiers
-via le helper Lapy `lapy.elf` embarqué (comme input-bridge), affiche son **dashboard TV natif**
-(thread VideoOut en 1920x1080) pendant que le serveur web tourne sur
+via le helper Lapy `lapy.elf` embarqué (comme input-bridge), affiche son **interface PS5 native**
+(OpenGL 1920x1080, identique au style de ps5-file-explorer) pendant que le serveur web tourne sur
 `http://<IP_PS5>:8096/`. Sans élévation disponible, l'app reste en sandbox `/download0`
-(config/dashboards fonctionnels, mais accès aux sauvegardes `/user/home` limité).
+(config/interface fonctionnelles, mais accès aux sauvegardes `/user/home` limité).
 
 ---
 
@@ -370,15 +374,15 @@ Le binaire hôte `build/ps5sync-host` peut aussi tourner sur PC avec
 - ELF compilé (standard + 4xx) et testé en simulation hôte complète ; FPKG/native compilé et
   validé structurellement. Exécution réelle sur console 4.xx en cours de validation utilisateur
   (voir `/download0/ps5sync/boot.log` et `/download0/ps5sync/ps5sync.log` en cas de souci).
-- Packaging `.pkg`/application native (comme le dossier `native-app` d'input-bridge) non inclus :
-  le déploiement se fait par payload ELF, le dashboard étant accessible depuis le navigateur de la
-  PS5 ou de n'importe quel appareil du réseau.
+- Le FPKG/application native est fourni (`dist/PS5-Save-Sync-4xx.pkg` et le dossier zippé) en
+  plus du payload ELF ; le dashboard web reste accessible depuis le navigateur de la PS5 ou de
+  n'importe quel appareil du réseau.
 
 ## Licence
 
-MIT pour l'application Save Sync — voir [LICENSE](LICENSE). Les outils de packaging natif et le
-runtime shim repris du boilerplate `ps5-native-app-boilerplate` (comme dans input-bridge) sont
-sous GPL-3.0-or-later (`native-app/LICENSE`, `native-app/THIRD_PARTY_NOTICES.md`) ; le helper
-Lapy embarqué est sous MIT (`licenses/Lapy-MIT.txt` dans le dossier/FPKG). Architecture et
-conventions de déploiement inspirées de `ps5-input-bridge` (même SDK, même dashboard web embarqué,
-même logique payload/native).
+MIT pour l'application Save Sync — voir [LICENSE](LICENSE). Les outils de packaging natif, le
+runtime shim et le kit UI `ps5-homebrew-ui` repris de `ps5-file-explorer` sont sous
+GPL-3.0-or-later (`native-app/LICENSE`, `native-app/THIRD_PARTY_NOTICES.md`) ; le helper Lapy
+embarqué est sous MIT (`licenses/Lapy-MIT.txt` dans le dossier/FPKG). Architecture et conventions
+de déploiement inspirées de `ps5-input-bridge` et `ps5-file-explorer` (même SDK, même logique
+payload/native, même kit visuel).

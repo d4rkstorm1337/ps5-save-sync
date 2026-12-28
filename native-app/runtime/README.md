@@ -23,9 +23,9 @@ sha256sum -c libc.prx.sha256
 ```
 
 The generated file is ignored by Git. Bare `make` also creates it as part of a
-normal application build. In a tagged GitHub Release, the app-folder ZIP
-contains the verified `libc.prx` in `sce_module/`.
+normal application build. Tagged GitHub Releases provide the verified binary
+as a convenience asset.
 
 The complete source, reproduction procedure, and compatibility scope are in
 [`tooling/native`](../tooling/native) and
-[`docs/RUNTIME_SHIM.md`](../docs/RUNTIME_SHIM.md).
+[`docs/platform/RUNTIME_SHIM.md`](../docs/platform/RUNTIME_SHIM.md).

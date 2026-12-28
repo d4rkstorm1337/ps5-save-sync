@@ -12,18 +12,18 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
-#if defined(__PROSPERO__) && !defined(NATIVE_APP)
+#if defined(__PROSPERO__) && !defined(NATIVE_APP) && !defined(PS5SYNC_UI)
 #include <ps5/klog.h>
 #endif
 
 static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
 static pthread_mutex_t g_time_mutex = PTHREAD_MUTEX_INITIALIZER;
 #endif
 static FILE *g_log_file = NULL;
 
 static void safe_gmtime(time_t t, struct tm *out) {
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
     pthread_mutex_lock(&g_time_mutex);
     struct tm *p = gmtime(&t);
     if (p) *out = *p; else memset(out, 0, sizeof(*out));
@@ -34,7 +34,7 @@ static void safe_gmtime(time_t t, struct tm *out) {
 }
 
 static void safe_localtime(time_t t, struct tm *out) {
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
     pthread_mutex_lock(&g_time_mutex);
     struct tm *p = localtime(&t);
     if (p) *out = *p; else memset(out, 0, sizeof(*out));
@@ -252,7 +252,7 @@ void log_line(const char *fmt, ...) {
         fflush(g_log_file);
     }
     pthread_mutex_unlock(&g_log_mutex);
-#if defined(__PROSPERO__) && !defined(NATIVE_APP)
+#if defined(__PROSPERO__) && !defined(NATIVE_APP) && !defined(PS5SYNC_UI)
     klog_printf("[PS5SaveSync] %s\n", buf);
 #endif
 }
@@ -266,7 +266,7 @@ void log_close(void) {
 typedef struct { char reserved[45]; char message[3075]; } notify_request_t;
 
 void ps5_notify(const char *fmt, ...) {
-#ifdef __PROSPERO__
+#if defined(__PROSPERO__) && !defined(PS5SYNC_UI)
     notify_request_t req;
     va_list ap;
     memset(&req, 0, sizeof(req));

@@ -7,9 +7,9 @@
 #include "sync.h"
 #include <pthread.h>
 
-#define DASH_MAX_SAVES 8
-#define DASH_MAX_REMOTES 4
-#define DASH_MAX_CONFLICTS 4
+#define DASH_MAX_SAVES 64
+#define DASH_MAX_REMOTES 8
+#define DASH_MAX_CONFLICTS 16
 
 typedef struct {
     char title_id[16];
@@ -19,6 +19,7 @@ typedef struct {
     char state[24];
     uint64_t size;
     int files;
+    long long updated_at;
 } dash_save_t;
 
 typedef struct {

@@ -8,9 +8,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-# The app folder and its ZIP are the only output: any other format name is refused.
-output=${1:-Folder}
-[[ ${output,,} == folder ]] || {
+# The app folder is the only output. "Folder" is still accepted from older callers.
+[[ $# -eq 0 || ($# -eq 1 && ${1,,} == folder) ]] || {
     echo "usage: tools/build.sh [Folder]" >&2
     exit 2
 }
@@ -29,36 +28,9 @@ for command in python3 sha256sum; do
         exit 2
     }
 done
-bash "$root/tools/setup-native-dependencies.sh" >/dev/null
+bash "$root/tools/prepare-opengl.sh"
 
-app_source_dir=${APP_SOURCE_DIR:-src}
-app_param=${APP_PARAM:-sce_sys/param.json}
-app_sce_sys=${APP_SCE_SYS:-sce_sys}
-app_assets=${APP_ASSETS-assets}
-app_lapy_helper=${APP_LAPY_HELPER:-0}
-for path in "$app_source_dir" "$app_param" "$app_sce_sys"; do
-    [[ $path =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ ]] || {
-        echo "invalid application input path: $path" >&2
-        exit 2
-    }
-done
-[[ -d $root/$app_source_dir && -f $root/$app_param && -d $root/$app_sce_sys ]] || {
-    echo "application source, metadata, or presentation directory is missing" >&2
-    exit 2
-}
-if [[ -n $app_assets ]]; then
-    [[ $app_assets =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ &&
-        -d $root/$app_assets ]] || {
-        echo "invalid application assets directory: $app_assets" >&2
-        exit 2
-    }
-fi
-[[ $app_lapy_helper == 0 || $app_lapy_helper == 1 ]] || {
-    echo "APP_LAPY_HELPER must be 0 or 1" >&2
-    exit 2
-}
-
-param="$root/$app_param"
+param="$root/sce_sys/param.json"
 title_id=$(python3 - "$param" <<'PY'
 import json, re, sys
 
@@ -76,7 +48,7 @@ if (not re.fullmatch(r"[A-Z]{2}\d{4}-PPSA\d{5}_00-[A-Z0-9]{16}", content_id)
         or title_id not in content_id):
     raise SystemExit("param.json contentId must be valid and contain titleId")
 if not re.fullmatch(r"[1-9]\d?\.\d{3}\.\d{3}", value.get("contentVersion", "")):
-    raise SystemExit("param.json contentVersion must use N.NNN.NNN without a leading zero, such as 1.000.010")
+    raise SystemExit("param.json contentVersion must use N.NNN.NNN without a leading zero, such as 1.000.020")
 if not re.fullmatch(r"\d{2}\.\d{2}", value.get("masterVersion", "")):
     raise SystemExit("param.json masterVersion must use NN.NN")
 size = value.get("downloadDataSize")
@@ -109,52 +81,126 @@ module_sdk=0x02000009
 companion_sdk=0x08050001
 fself_magic=0x1D3D154F
 
-bash "$root/tools/validate-assets.sh" "$root/$app_sce_sys"
+bash "$root/tools/validate-assets.sh" "$root/sce_sys"
 
 sdk_root="$root/.deps/native/ps5-payload-sdk"
+app_lapy_helper=${APP_LAPY_HELPER:-0}
+[[ $app_lapy_helper == 0 || $app_lapy_helper == 1 ]] || {
+    echo "APP_LAPY_HELPER must be 0 or 1" >&2
+    exit 2
+}
 
 build="$root/build"
 dist="$root/dist"
 native="$root/tooling/native"
 tool="$build/host/ps5-native-tool"
 mkdir -p "$build/host" "$build/obj" "$dist"
+helper_dir=""
+if [[ $app_lapy_helper == 1 ]]; then
+    helper_dir="$build/lapy-helper/$title_id"
+    python3 "$root/tools/build-lapy-helper.py" "$title_id" "$helper_dir"
+fi
+space_helper="$build/space_helper.elf"
+PS5_PAYLOAD_SDK="$sdk_root" LLVM_CONFIG="${LLVM_CONFIG:-/usr/bin/llvm-config}" \
+    PS5_CLANG="${PS5_CLANG:-clang}" \
+    "$sdk_root/bin/prospero-clang" -O2 -Wall -Wextra -o "$space_helper" \
+    "$root/tools/space_helper.c"
+embedded_header="$build/generated/embedded_assets.hpp"
+mkdir -p "$build/generated"
+python3 - "$root" "$embedded_header" "${helper_dir:+$helper_dir/lapy.elf}" "$space_helper" <<'PYEMBED'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+out = Path(sys.argv[2])
+lapy = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+space_helper = Path(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+fonts = [
+    ("InterRegular", "assets/fonts/inter-regular.huifont"),
+    ("InterSemibold", "assets/fonts/inter-semibold.huifont"),
+    ("Montserrat", "assets/fonts/montserrat-medium.huifont"),
+    ("Mono", "assets/fonts/dejavu-sans-mono.huifont"),
+]
+lines = ["// Generated at build time: embedded fonts and Lapy helper fallback.",
+         "#pragma once", "#include <cstddef>", "namespace embedded_assets {"]
+def emit(name, data):
+    lines.append(f"inline constexpr unsigned char {name}[] = {{")
+    for i in range(0, len(data), 24):
+        lines.append("    " + ",".join(str(b) for b in data[i:i + 24]) + ",")
+    lines.append("};")
+    lines.append(f"inline constexpr std::size_t {name}Size = {len(data)};")
+for ident, rel in fonts:
+    emit("kFont" + ident, (root / rel).read_bytes())
+if lapy is not None and lapy.is_file():
+    # XOR so the literal bytes "libSceAmpr" inside the helper never appear in
+    # eboot.bin (ps5-pkgkit scans eboot bytes for that name to detect libSceAmpr
+    # titles, and would inject an ampr_emu.index that breaks 4.xx launch).
+    emit("kLapyElf", bytes(b ^ 0xA5 for b in lapy.read_bytes()))
+else:
+    lines.append("inline constexpr unsigned char kLapyElf[] = {0};")
+    lines.append("inline constexpr std::size_t kLapyElfSize = 0;")
+if space_helper is not None and space_helper.is_file():
+    emit("kSpaceHelperElf", bytes(b ^ 0xA5 for b in space_helper.read_bytes()))
+else:
+    lines.append("inline constexpr unsigned char kSpaceHelperElf[] = {0};")
+    lines.append("inline constexpr std::size_t kSpaceHelperElfSize = 0;")
+lines.append("} // namespace embedded_assets")
+out.write_text("\n".join(lines) + "\n")
+PYEMBED
 bash "$root/tools/build-host-tools.sh"
 source "$root/tools/ninja-build.sh"
 ninja_begin "$build/app.ninja"
 target_compiler=$(command -v "${PS5_CLANG:-clang-18}")
 
 mapfile -d '' -t source_paths < <(
-    find "$root/$app_source_dir" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) \
+    find "$root/src" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) \
         -print0 | sort -z
 )
 sources=()
 for source in "${source_paths[@]}"; do
     sources+=("${source#"$root/"}")
 done
+# Vendored libsmb2 (LGPL-2.1) provides the SMB2/3 client used by the Samba
+# browser. Only the core library sources are built; its tests and tools are not.
+mapfile -d '' -t smb2_sources < <(python3 - "$root/third_party/libsmb2/lib/sources.cmake" <<'PY_SMB2'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text()
+match = re.search(r"set\(SMB2_CORE_SOURCES(.*?)\)", text, re.S)
+if not match:
+    raise SystemExit("libsmb2 sources.cmake has no SMB2_CORE_SOURCES list")
+for token in match.group(1).split():
+    if token.endswith(".c"):
+        print("third_party/libsmb2/lib/" + token, end="\0")
+PY_SMB2
+)
+(( ${#smb2_sources[@]} > 0 )) || { echo "libsmb2 sources missing" >&2; exit 2; }
+for source in "${smb2_sources[@]}"; do
+    [[ -f $root/$source ]] || { echo "missing vendored source: $source" >&2; exit 2; }
+    sources+=("$source")
+done
 (( ${#sources[@]} > 0 )) || { echo "src/ has no C or C++ sources" >&2; exit 2; }
 
 definitions=()
 includes=()
 archives=()
+import_stubs=()
 pacbrew_packages=()
 pacbrew_includes=()
 pacbrew_archives=()
 [[ -z ${APP_DEFINITIONS:-} ]] || read -r -a definitions <<< "$APP_DEFINITIONS"
 [[ -z ${APP_INCLUDE_PATHS:-} ]] || read -r -a includes <<< "$APP_INCLUDE_PATHS"
 [[ -z ${APP_STATIC_ARCHIVES:-} ]] || read -r -a archives <<< "$APP_STATIC_ARCHIVES"
+[[ -z ${APP_IMPORT_STUBS:-} ]] || read -r -a import_stubs <<< "$APP_IMPORT_STUBS"
 [[ -z ${PACBREW_PACKAGES:-} ]] || read -r -a pacbrew_packages <<< "$PACBREW_PACKAGES"
 [[ -z ${PACBREW_INCLUDE_PATHS:-} ]] || read -r -a pacbrew_includes <<< "$PACBREW_INCLUDE_PATHS"
 [[ -z ${PACBREW_STATIC_ARCHIVES:-} ]] || read -r -a pacbrew_archives <<< "$PACBREW_STATIC_ARCHIVES"
 
-# Link-time wrappers: each symbol S resolves to the app's __wrap_S, and
-# __real_S to the original (for example fcntl, which libcurl needs wrapped).
-wrap_options=()
-for symbol in ${APP_WRAP_SYMBOLS:-}; do
-    [[ $symbol =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
-        echo "invalid wrap symbol: $symbol" >&2; exit 2;
-    }
-    wrap_options+=("--wrap=$symbol")
-done
+# Make, PowerShell and direct builds share the same required OpenGL inputs.
+opengl_sdk=.deps/ps5-opengl/current
+definitions=(GL_GLEXT_PROTOTYPES=1 "${definitions[@]}")
+includes=(src "$opengl_sdk/include" third_party/libsmb2/include third_party/libsmb2/include/smb2 "${includes[@]}")
+archives=(.deps/ps5-opengl/libps5opengl-group.a "${archives[@]}")
+import_stubs=("$opengl_sdk/lib/libSceAgc.so" "$opengl_sdk/lib/libSceAgcDriver.so" "${import_stubs[@]}")
 
 pacbrew_cflags=()
 pacbrew_libs=()
@@ -188,8 +234,7 @@ fi
 
 objects=()
 for source in "${sources[@]}"; do
-    [[ $source =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.(c|cc|cpp)$ &&
-        -f $root/$source ]] || {
+    [[ $source =~ ^(src|third_party)/[A-Za-z0-9_./-]+\.(c|cc|cpp)$ && -f $root/$source ]] || {
         echo "invalid source: $source" >&2; exit 2;
     }
     object="$build/obj/$source.o"
@@ -197,6 +242,14 @@ for source in "${sources[@]}"; do
     if [[ $source == *.c ]]; then standard=-std=c11; else standard=-std=c++20; fi
     args=("$standard" -O2 -Wall -Wextra -ffunction-sections -fdata-sections)
     [[ $source == *.c ]] || args+=(-fno-exceptions -fno-rtti)
+    # Vendored upstream code is built as published; its warnings are not ours to fix.
+    [[ $source != src/third_party/* && $source != third_party/* ]] || args+=(-w)
+    if [[ $source == third_party/libsmb2/lib/* ]]; then
+        # libsmb2's bundled AES/MD4/MD5/SHA/NTLM avoids OpenSSL; -Os keeps
+        # eboot.bin comfortably under the firmware's size limit.
+        args+=(-Os -DHAVE_CONFIG_H "-I$root/third_party/libsmb2/include" \
+            "-I$root/third_party/libsmb2/include/smb2" "-I$root/third_party/libsmb2/lib")
+    fi
     for definition in "${definitions[@]}"; do
         [[ $definition =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] || {
             echo "invalid compile definition: $definition" >&2; exit 2;
@@ -208,9 +261,11 @@ for source in "${sources[@]}"; do
             echo "invalid include path: $include" >&2; exit 2;
         }
         args+=("-I$root/$include")
+args+=("-I$build/generated")
     done
     args+=("${pacbrew_cflags[@]}")
     ninja_inputs=("$root/$source" "$root/tooling/prospero-clang18" "$target_compiler")
+[[ $source != src/main.cpp ]] || ninja_inputs+=("$embedded_header")
     ninja_edge CC "$object" env PS5_PAYLOAD_SDK="$sdk_root" \
         PS5_CLANG="$target_compiler" USE_CCACHE="${USE_CCACHE:-1}" \
         sh "$root/tooling/prospero-clang18" "${args[@]}" \
@@ -239,8 +294,32 @@ done
 if (( ${#pacbrew_libs[@]} > 0 )); then
     link_inputs+=(--start-group "${pacbrew_libs[@]}" --end-group)
 fi
+# Extra import libraries (for example the OpenGL SDK's AGC stubs) are linked like
+# SDK stubs and handed to the converter so their imports resolve to modules.
+stub_paths=()
+stub_options=()
+for stub in "${import_stubs[@]}"; do
+    [[ $stub =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.so$ && -f $root/$stub ]] || {
+        echo "invalid import stub: $stub" >&2; exit 2;
+    }
+    stub_paths+=("$root/$stub")
+    stub_options+=(--stub "$root/$stub")
+done
+# The OpenGL runtime needs the process-lifetime heap in src/runtime/app_heap.c.
+wrap_options=()
+# The splash picture is hidden when the app says so (src/runtime/runtime_shims.c).
+if grep -qs '__wrap_sceSystemServiceHideSplashScreen' "$root/src/runtime/runtime_shims.c"; then
+    wrap_options+=("--wrap=sceSystemServiceHideSplashScreen")
+fi
+if [[ -f $root/src/runtime/app_heap.c ]]; then
+    for symbol in malloc calloc realloc free posix_memalign malloc_usable_size; do
+        wrap_options+=("--wrap=$symbol")
+    done
+fi
 ninja_inputs=("$native/ps5-pie.ld" "$native/app-symbols.map" "$sdk_root/bin/prospero-lld")
-for input in "${link_inputs[@]}" "$sdk_root"/target/lib/*.so; do
+# The generated linker group names this archive but Ninja cannot see inside it.
+ninja_inputs+=("$root/$opengl_sdk/lib/libPS5OpenGL.a")
+for input in "${link_inputs[@]}" "${stub_paths[@]}" "$sdk_root"/target/lib/*.so; do
     [[ $input == -* ]] || ninja_inputs+=("$input")
 done
 if [[ -n ${pacbrew_root:-} ]]; then
@@ -249,13 +328,14 @@ if [[ -n ${pacbrew_root:-} ]]; then
         ninja_inputs+=("$input")
     done < <(find "$pacbrew_root" -type f \( -name '*.a' -o -name '*.so' \) -print0 | sort -z)
 fi
-ninja_edge LINK "$build/llvm-pie.elf" "$sdk_root/bin/prospero-lld" -T "$native/ps5-pie.ld" --eh-frame-hdr \
-    "${wrap_options[@]}" --version-script "$native/app-symbols.map" \
+ninja_edge LINK "$build/llvm-pie.elf" "$sdk_root/bin/prospero-lld" \
+    -T "$native/ps5-pie.ld" --eh-frame-hdr "${wrap_options[@]}" \
+    --version-script "$native/app-symbols.map" \
     -e _start -o "$build/llvm-pie.elf" "${link_inputs[@]}" \
-    --as-needed "$sdk_root"/target/lib/*.so
-ninja_inputs=("$build/llvm-pie.elf" "$tool" "$sdk_root"/target/lib/*.so)
+    --as-needed "${stub_paths[@]}" "$sdk_root"/target/lib/*.so
+ninja_inputs=("$build/llvm-pie.elf" "$tool" "${stub_paths[@]}" "$sdk_root"/target/lib/*.so)
 ninja_edge CONVERT "$build/eboot.elf" "$tool" link --in "$build/llvm-pie.elf" --out "$build/eboot.elf" \
-    --stub-dir "$sdk_root/target/lib" --module-sdk "$module_sdk" \
+    "${stub_options[@]}" --stub-dir "$sdk_root/target/lib" --module-sdk "$module_sdk" \
     --companion-sdk "$companion_sdk" --file-name eboot.elf
 ninja_run
 
@@ -266,30 +346,26 @@ mkdir -p "$app/sce_sys" "$app/sce_module"
     --magic "$fself_magic"
 
 cp "$param" "$app/sce_sys/param.json"
-# The app reads this file to say which build it is; a release has none.
+# Says which build this is, for an app that reads it; a release has none.
 [[ -z ${BUILD_LABEL:-} ]] || printf '%s\n' "$BUILD_LABEL" > "$app/build-label.txt"
 for asset in icon0.png pic0.dds pic1.dds snd0.at9; do
-    [[ -f $root/$app_sce_sys/$asset ]] && cp "$root/$app_sce_sys/$asset" "$app/sce_sys/$asset"
+    [[ -f $root/sce_sys/$asset ]] && cp "$root/sce_sys/$asset" "$app/sce_sys/$asset"
 done
-[[ -z $app_assets ]] || cp -a "$root/$app_assets" "$app/assets"
-
-root_files=()
-[[ -z ${APP_ROOT_FILES:-} ]] || read -r -a root_files <<< "$APP_ROOT_FILES"
-for source in "${root_files[@]}"; do
-    [[ $source =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && -f $root/$source ]] || {
-        echo "invalid application root file: $source" >&2
-        exit 2
-    }
-    cp "$root/$source" "$app/${source##*/}"
+[[ ! -d $root/assets ]] || cp -a "$root/assets" "$app/assets"
+mkdir -p "$app/assets/licenses"
+cp "$root/.deps/native/harfbuzz/COPYING" "$app/assets/licenses/harfbuzz.txt"
+# Directory listing returns nothing under /app0 on the console, so each
+# audio folder carries an index of its files (read by save::list_files).
+for dir in "$app/assets/audio/music" "$app"/assets/audio/sfx/*/; do
+    [[ -d $dir ]] || continue
+    (cd "$dir" && find . -maxdepth 1 -type f ! -name index.txt -printf '%f\n' | LC_ALL=C sort > index.txt)
 done
 
 if [[ $app_lapy_helper == 1 ]]; then
-    helper="$build/lapy-helper/$title_id"
-    python3 "$root/tools/build-lapy-helper.py" "$title_id" "$helper"
-    cp "$helper/lapy.elf" "$app/lapy.elf"
-    cp "$helper/lapy-manifest.json" "$app/lapy-manifest.json"
+    cp "$helper_dir/lapy.elf" "$app/lapy.elf"
+    cp "$helper_dir/lapy-manifest.json" "$app/lapy-manifest.json"
     mkdir -p "$app/licenses"
-    cp "$helper/Lapy-MIT.txt" "$app/licenses/Lapy-MIT.txt"
+    cp "$helper_dir/Lapy-MIT.txt" "$app/licenses/Lapy-MIT.txt"
     python3 - "$app" <<'PY'
 import hashlib, json, pathlib, sys
 app = pathlib.Path(sys.argv[1])
@@ -334,7 +410,6 @@ done
 "$tool" self --inspect --file "$app/eboot.bin"
 
 printf '==> [zip] Archiving the application folder\n'
-# The console requires the archived application files to be open to every user.
 python3 "$root/tools/package-app.py" "$app" "$dist/$title_id.zip"
 
 printf 'Build complete.\nApp folder: %s\n' "$app"

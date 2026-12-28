@@ -222,6 +222,7 @@ void app_refresh_cache_locked(app_t *app) {
         snprintf(d->state, sizeof(d->state), "%s", s->state);
         d->size = s->size;
         d->files = s->files;
+        d->updated_at = s->updated_at;
     }
     for (int i = 0; i < app->cfg.n_remotes && snap.n_remotes < DASH_MAX_REMOTES; i++) {
         remote_cfg_t *r = &app->cfg.remotes[i];

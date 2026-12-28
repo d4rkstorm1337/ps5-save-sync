@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#if defined(__PROSPERO__) && !defined(NATIVE_APP)
+#if defined(__PROSPERO__) && !defined(NATIVE_APP) && !defined(PS5SYNC_UI)
 
 int sceNetInit(void);
 int sceNetPoolCreate(const char *, int, int);
@@ -120,7 +120,7 @@ int http_request(const char *method, const char *url, const http_header_t *heade
 #include <sys/socket.h>
 #include <sys/time.h>
 
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
 /* En app native PS5, getaddrinfo/fnmatch viennent de libScePosixForWebKit (module non
  * charge -> crash a l'adresse 0). On resout en IPv4 via sceNetResolver (libSceNet). */
 extern int sceNetPoolCreate(const char *, int, int);
@@ -168,7 +168,7 @@ static int parse_url(const char *url, char *host, size_t hostsz, int *port, char
 }
 
 static int connect_host(const char *host, int port) {
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
     struct in_addr addr;
     if (inet_pton(AF_INET, host, &addr) != 1) {
         int pool = sceNetPoolCreate("ps5sync_dns", 16 * 1024, 0);

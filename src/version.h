@@ -9,7 +9,7 @@
 
 #define PS5SYNC_DEFAULT_PORT 8096
 
-#ifdef NATIVE_APP
+#if defined(NATIVE_APP) || defined(PS5SYNC_UI)
 #define PS5SYNC_STATE_DIR   "/download0/ps5sync"
 #else
 #define PS5SYNC_STATE_DIR   "/data/ps5sync"

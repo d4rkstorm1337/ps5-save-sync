@@ -1,0 +1,398 @@
+# ps5-homebrew-ui - Lint, build, and release validation.
+# Copyright (C) 2026 BlackBearReloaded
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "[0-9].[0-9][0-9][0-9].[0-9][0-9][0-9]"
+      - "[0-9][0-9].[0-9][0-9][0-9].[0-9][0-9][0-9]"
+  pull_request:
+  # Nightly on main. A pull request only restores caches saved on main, and GitHub drops a
+  # cache nobody used for a week, so this keeps main's caches warm. The nightly run also
+  # refreshes the compiler cache snapshot (see build-cache.yml).
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Also publish this run's compiler cache as the next build-cache snapshot (run it on main)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  host-visual:
+    name: Visual matrix and installed consumer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 cmake ninja-build libegl-dev libgl-dev libopengl-dev libgl1-mesa-dri python3-pil
+      - name: Build and run the installed-package example
+        run: |
+          export CC=clang-18 CXX=clang++-18
+          cmake -S . -B build/consumer-library -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/consumer-library
+          cmake --install build/consumer-library --prefix "$RUNNER_TEMP/hui"
+          cmake -S examples/consumer -B build/consumer-app -G Ninja -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/hui"
+          cmake --build build/consumer-app
+          ctest --test-dir build/consumer-app --output-on-failure
+      - name: Render the component matrix in Mesa
+        env:
+          HOST_CC: clang-18
+          HOST_CXX: clang++-18
+          USE_CCACHE: 0
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests -p test_visual_regression.py
+          PATH="/usr/bin:$PATH" bash tools/visual-matrix.sh
+      - name: Upload screenshots for review
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: component-visual-matrix
+          path: build/visual-matrix/**/*.png
+          if-no-files-found: error
+
+  build:
+    name: Lint, build, and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.label.outputs.artifact }}
+      title-id: ${{ steps.identity.outputs.title-id }}
+      release-tag: ${{ steps.identity.outputs.release-tag }}
+      source-sha: ${{ steps.identity.outputs.source-sha }}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.deps/ccache
+      CCACHE_MAXSIZE: 500M
+      # The PS5 compilers are wrapper scripts; key on what they report, not their mtime.
+      CCACHE_COMPILERCHECK: "%compiler% --version"
+      CACHE_PREFIX: build-v2-ubuntu24-clang18-python313
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-format-18 libclang-rt-18-dev lld-18 make ninja-build ccache pkg-config tar unzip wget
+
+      # Every pin is in deps.json (tools/deps.py checks each placed entry against
+      # it), so the cache key is the manifest and the patches it applies.
+      - name: Restore dependencies
+        id: dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .deps/native
+            .deps/test
+            .deps/pacbrew
+            .deps/ps5-opengl
+            .deps/downloads
+          key: ${{ env.CACHE_PREFIX }}-${{ runner.os }}-${{ runner.arch }}-deps-${{ hashFiles('deps.json', 'patches/**') }}
+
+      - name: Restore compiler cache
+        id: compiler
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .deps/ccache
+          key: ${{ env.CACHE_PREFIX }}-${{ runner.os }}-${{ runner.arch }}-ccache-${{ hashFiles('Makefile', 'src/**', 'runtime/**', 'tooling/**', 'tools/**', 'tests/**', 'examples/**') }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}-${{ runner.os }}-${{ runner.arch }}-ccache-
+
+      # When no cache was restored (GitHub dropped it, or a new cache prefix), start from
+      # the snapshot kept as a file of the build-cache release. The nightly run, or a
+      # manual run with "snapshot" ticked, hands over a new one as the ccache-snapshot
+      # artifact.
+      - name: Fetch the compiler cache snapshot
+        if: steps.compiler.outputs.cache-matched-key == ''
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/build-cache/ccache-clang18.tar"
+          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/ccache-clang18.tar" "$url"; then
+            mkdir -p "$CCACHE_DIR"
+            tar -xf "$RUNNER_TEMP/ccache-clang18.tar" -C "$CCACHE_DIR"
+            rm "$RUNNER_TEMP/ccache-clang18.tar"
+            echo "::notice title=Compiler cache::Started from the build-cache snapshot."
+          fi
+
+      - name: Configure parallel compilation
+        run: |
+          echo "BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          echo "USE_CCACHE=1" >> "$GITHUB_ENV"
+          ccache --zero-stats
+
+      - name: Read app identity and version
+        id: identity
+        shell: bash
+        run: |
+          metadata=$(python3 -c 'import json; p=json.load(open("sce_sys/param.json")); print(p["titleId"], p["contentVersion"])')
+          read -r title_id content_version <<< "$metadata"
+          [[ $title_id =~ ^PPSA[0-9]{5}$ ]] || exit 2
+          # contentVersion is the release tag, as written: 1.000.020, no leading zero.
+          [[ $content_version =~ ^[1-9][0-9]?\.[0-9]{3}\.[0-9]{3}$ ]] || {
+            echo "param.json contentVersion must use N.NNN.NNN without a leading zero: $content_version" >&2
+            exit 2
+          }
+          release_tag=$content_version
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "$release_tag" ]]; then
+            echo "Release tag must equal param.json contentVersion: $content_version" >&2
+            exit 2
+          fi
+          echo "CONTENT_VERSION=$content_version" >> "$GITHUB_ENV"
+          echo "TITLE_ID=$title_id" >> "$GITHUB_ENV"
+          echo "title-id=$title_id" >> "$GITHUB_OUTPUT"
+          echo "release-tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "source-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+
+      # A pull request's build is named by its number and its own commit, on the
+      # artifact and inside the app (docs/PULL_REQUEST_BUILDS.md); the version in
+      # param.json stays the release's.
+      - name: Name this build
+        id: label
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            short=${PR_HEAD:0:7}
+            echo "artifact=${GITHUB_REPOSITORY##*/}-PR$PR_NUMBER-$short" >> "$GITHUB_OUTPUT"
+            echo "BUILD_LABEL=PR $PR_NUMBER, $short" >> "$GITHUB_ENV"
+          else
+            echo "artifact=ps5-homebrew-ui-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch and verify the pinned dependencies
+        run: |
+          python3 tools/deps.py fetch --group native --group opengl --group pacbrew --group test --group tools
+          # Only what was just fetched: the cache may restore other entries placed from
+          # an older deps.json (a restore-keys match), which would fail every pull request
+          # that moves one.
+          python3 tools/deps.py verify --group native --group opengl --group pacbrew --group test --group tools
+
+      - name: Lint source and metadata
+        run: LINT_SKIP_TIDY=1 make lint
+
+      - name: Run host GoogleTest suite
+        run: make test-unit
+
+      - name: Run host integration tests
+        run: make test-integration
+
+      - name: Reproduce clean-room runtime shim
+        run: make libc
+
+      - name: Verify generated runtime is unchanged
+        run: cd runtime && sha256sum -c libc.prx.sha256
+
+      # The in-app update worker and ProsperoStore install from the folder ZIP.
+      - name: Build the release folder and ZIP
+        run: make app
+
+      - name: Check every ZIP entry is stored as 0777
+        run: |
+          python3 - "dist/$TITLE_ID.zip" "$TITLE_ID" <<'PY'
+          import json
+          import os
+          import sys
+          import zipfile
+          archive, title = sys.argv[1:3]
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None, "damaged entry"
+              names = z.namelist()
+              assert all(n.startswith(title + "/") for n in names), "entries outside the app folder"
+              for name in ("eboot.bin", "sce_module/libc.prx", "sce_sys/param.json",
+                           "sce_sys/icon0.png", "sce_sys/pic0.dds", "sce_sys/pic1.dds", "sce_sys/snd0.at9"):
+                  assert z.getinfo(f"{title}/{name}").file_size > 0, f"empty {name}"
+              metadata = json.loads(z.read(f"{title}/sce_sys/param.json"))
+              assert metadata["titleId"] == title
+              assert metadata["contentVersion"] == os.environ["CONTENT_VERSION"]
+              wrong = [i.filename for i in z.infolist() if (i.external_attr >> 16) & 0o777 != 0o777]
+              assert not wrong, f"entries not stored as 0777: {wrong[:3]}"
+              print(f"{archive}: {len(names)} entries, all 0777")
+          PY
+
+      - name: Build and verify the PS5 package
+        run: bash tools/build-pkg.sh
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: |
+          if command -v ccache >/dev/null; then
+            echo '### Compiler cache' >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The nightly run, or a manual run with "snapshot" ticked, hands its compiler cache
+      # to build-cache.yml, which keeps it as a file of the build-cache release.
+      - name: Pack the compiler cache snapshot
+        if: (github.event_name == 'schedule' || inputs.snapshot) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          ccache --cleanup
+          tar -cf "$RUNNER_TEMP/ccache-clang18.tar" -C "$CCACHE_DIR" .
+
+      - name: Upload the compiler cache snapshot
+        if: (github.event_name == 'schedule' || inputs.snapshot) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ccache-snapshot
+          path: ${{ runner.temp }}/ccache-clang18.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Upload build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.label.outputs.artifact }}
+          path: |
+            dist/${{ env.TITLE_ID }}.zip
+            dist/SHA256SUMS
+            dist/${{ env.TITLE_ID }}.pkg
+            dist/${{ env.TITLE_ID }}.pkg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      # PRs may restore the default branch's caches. Only successful builds on
+      # that branch save shared caches. Exact keys are immutable.
+      - name: Save dependencies
+        if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && github.event_name != 'pull_request' && steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .deps/native
+            .deps/test
+            .deps/pacbrew
+            .deps/ps5-opengl
+            .deps/downloads
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+
+      - name: Save compiler cache
+        if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && github.event_name != 'pull_request' && steps.compiler.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .deps/ccache
+          key: ${{ steps.compiler.outputs.cache-primary-key }}
+
+  attest:
+    name: Attest PS5 build artifacts
+    needs: build
+    if: github.event_name != 'pull_request' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download and check this run's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          TITLE_ID: ${{ needs.build.outputs.title-id }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir package
+          cd package
+          sha256sum -c --strict SHA256SUMS
+          sha256sum -c --strict "$TITLE_ID.pkg.sha256"
+
+      - name: Sign GitHub Actions build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            package/${{ needs.build.outputs.title-id }}.zip
+            package/${{ needs.build.outputs.title-id }}.pkg
+
+  release:
+    name: Publish PS5 release
+    needs: [build, host-visual, attest]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.host-visual.result == 'success' &&
+      (needs.attest.result == 'success' || (github.event.repository.private && needs.attest.result == 'skipped')) &&
+      github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release-${{ needs.build.outputs.release-tag }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.release-tag }}
+      SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
+      ARTIFACT: ${{ needs.build.outputs.artifact }}
+      TITLE_ID: ${{ needs.build.outputs.title-id }}
+
+    steps:
+      - name: Check whether this version needs publishing
+        id: plan
+        run: |
+          set -euo pipefail
+          # Include a prepared draft if present. A lookup failure stops publication.
+          release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\")")
+          if [[ -n $release ]] && jq -e 'any(.assets[]; .name | endswith(".zip"))' <<< "$release" >/dev/null; then
+            echo "$TAG already has a release ZIP."
+            exit 0
+          fi
+
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          if [[ -n $release ]]; then
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download and check the release files
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir package
+          cd package
+          test -s "$TITLE_ID.zip"
+          sha256sum -c --strict SHA256SUMS
+          sha256sum -c --strict "$TITLE_ID.pkg.sha256"
+
+      - name: Publish the release files
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          EXISTING: ${{ steps.plan.outputs.existing }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE_SHA"
+          assets=("package/$TITLE_ID.zip" package/SHA256SUMS)
+          assets+=("package/$TITLE_ID.pkg" "package/$TITLE_ID.pkg.sha256")
+          if [[ $EXISTING == true ]]; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes --title "Homebrew UI Lab $TAG"
+          fi

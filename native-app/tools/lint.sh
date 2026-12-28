@@ -9,11 +9,10 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
-python3 tools/deps.py lint
 bash tools/setup-native-dependencies.sh >/dev/null
+python3 tools/deps.py lint
 bash tools/run_clang_format.sh --check
-# Static analysis is slow (every file, one after another). LINT_SKIP_TIDY=1 leaves it out,
-# as the GitHub workflow does; run it here with a plain "make lint" or "make tidy".
+# Clang static analysis is slow; LINT_SKIP_TIDY=1 leaves it out (GitHub Actions does).
 [[ ${LINT_SKIP_TIDY:-0} == 1 ]] || bash tools/run_clang_tidy.sh
 
 mapfile -t repository_files < <(git ls-files --cached --others --exclude-standard)
@@ -21,12 +20,15 @@ checked=0
 for file in "${repository_files[@]}"; do
     [[ -f $file ]] || continue
     case "$file" in
-        third_party/*)
-            continue # Fetched upstream code keeps its own attribution and formatting.
+        # Vendored upstream code keeps its own license headers (see THIRD_PARTY_NOTICES.md).
+        src/third_party/*|third_party/*|patches/*)
+            continue
             ;;
+    esac
+    case "$file" in
         *.c|*.cc|*.cpp|*.h|*.hpp|*.ld|*.py|*.ps1|*.sh|*.yml|*.yaml|Makefile|.clang-format|.clang-tidy|.env.example)
             header=$(head -n 20 "$file")
-            grep -Fq ps5-native-app-boilerplate <<<"$header"
+            grep -Eq 'ps5-homebrew-ui|ps5-native-app-boilerplate' <<<"$header"
             grep -Fq 'Copyright (C) 2026 BlackBearReloaded' <<<"$header"
             grep -Fq 'SPDX-License-Identifier: GPL-3.0-or-later' <<<"$header"
             ((checked += 1))
@@ -63,7 +65,7 @@ if (not re.fullmatch(r"[A-Z]{2}\d{4}-PPSA\d{5}_00-[A-Z0-9]{16}", content_id)
         or title_id not in content_id):
     raise SystemExit("param.json contentId must be valid and contain titleId")
 if not re.fullmatch(r"[1-9]\d?\.\d{3}\.\d{3}", param.get("contentVersion", "")):
-    raise SystemExit("param.json contentVersion must use N.NNN.NNN without a leading zero, such as 1.000.010")
+    raise SystemExit("param.json contentVersion must use N.NNN.NNN without a leading zero, such as 1.000.020")
 if not re.fullmatch(r"\d{2}\.\d{2}", param.get("masterVersion", "")):
     raise SystemExit("param.json masterVersion must use NN.NN")
 size = param.get("downloadDataSize")
