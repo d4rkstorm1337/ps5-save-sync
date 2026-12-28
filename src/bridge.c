@@ -18,6 +18,11 @@
 static app_t g_app;
 static int g_started = 0;
 static char g_diag[256] = "";
+static pthread_mutex_t g_remote_cache_mutex = PTHREAD_MUTEX_INITIALIZER;
+static bridge_remote_t g_remote_cache[CFG_MAX_REMOTES];
+static int g_remote_cache_count = 0;
+static void bridge_cache_remotes_locked(void);
+static void bridge_fill_remote(bridge_remote_t *dst, const remote_cfg_t *r);
 
 void ps5sync_ui_set_diag(const char *msg) {
     snprintf(g_diag, sizeof(g_diag), "%s", msg ? msg : "");
@@ -53,6 +58,7 @@ static void *bridge_sync_loop(void *arg) {
         }
         pthread_mutex_lock(&g_app.mutex);
         app_run_sync_locked(&g_app);
+        bridge_cache_remotes_locked();
         pthread_mutex_unlock(&g_app.mutex);
     }
     return NULL;
@@ -82,6 +88,7 @@ void ps5sync_ui_start(void) {
     } else {
         save_status_list_free(&quick);
     }
+    bridge_cache_remotes_locked();
     app_refresh_cache_locked(&g_app);
     pthread_mutex_unlock(&g_app.mutex);
     pthread_t t1, t2;
@@ -208,15 +215,36 @@ static void bridge_fill_remote(bridge_remote_t *dst, const remote_cfg_t *r) {
     dst->verify_tls = r->verify_tls;
 }
 
+static void bridge_cache_remotes_locked(void) {
+    bridge_remote_t tmp[CFG_MAX_REMOTES];
+    int count = g_app.cfg.n_remotes;
+    if (count < 0) count = 0;
+    if (count > CFG_MAX_REMOTES) count = CFG_MAX_REMOTES;
+    for (int i = 0; i < count; i++) bridge_fill_remote(&tmp[i], &g_app.cfg.remotes[i]);
+    pthread_mutex_lock(&g_remote_cache_mutex);
+    for (int i = 0; i < count; i++) g_remote_cache[i] = tmp[i];
+    g_remote_cache_count = count;
+    pthread_mutex_unlock(&g_remote_cache_mutex);
+}
+
+/* Rafraichit le cache si le mutex applicatif est libre, sans jamais bloquer
+ * l'UI pendant une synchro (qui peut durer plusieurs secondes). */
+static void bridge_try_refresh_remote_cache(void) {
+    if (pthread_mutex_trylock(&g_app.mutex) == 0) {
+        bridge_cache_remotes_locked();
+        pthread_mutex_unlock(&g_app.mutex);
+    }
+}
+
 int ps5sync_ui_remote_list(bridge_remote_t *out, int max, int *total) {
     if (!g_started) ps5sync_ui_start();
-    if (total) *total = 0;
-    pthread_mutex_lock(&g_app.mutex);
-    if (total) *total = g_app.cfg.n_remotes;
+    bridge_try_refresh_remote_cache();
+    pthread_mutex_lock(&g_remote_cache_mutex);
+    if (total) *total = g_remote_cache_count;
     int n = 0;
-    for (int i = 0; i < g_app.cfg.n_remotes && n < max; i++)
-        bridge_fill_remote(&out[n++], &g_app.cfg.remotes[i]);
-    pthread_mutex_unlock(&g_app.mutex);
+    for (int i = 0; i < g_remote_cache_count && n < max; i++)
+        out[n++] = g_remote_cache[i];
+    pthread_mutex_unlock(&g_remote_cache_mutex);
     return n;
 }
 
@@ -324,6 +352,7 @@ int ps5sync_ui_remote_save(const bridge_remote_t *remote, const char *original_n
                     snprintf(err, sizeof(err), "ecriture de la configuration impossible");
                 } else {
                     g_app.cfg = *cfg;
+                    bridge_cache_remotes_locked();
                     app_refresh_cache_locked(&g_app);
                     rc = 0;
                 }
@@ -360,6 +389,7 @@ int ps5sync_ui_remote_delete(const char *name, char *result, int resultsz) {
         if (config_save_text(g_app.config_path, &g_app.cfg) != 0) {
             snprintf(err, sizeof(err), "ecriture de la configuration impossible");
         } else {
+            bridge_cache_remotes_locked();
             app_refresh_cache_locked(&g_app);
             rc = 0;
         }
