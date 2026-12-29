@@ -12,6 +12,20 @@ No PC required, no Sony account, no subscription: your **local and open PS Plus 
 
 ---
 
+## Screenshots
+
+Native PS5 interface (1080p OpenGL, `ps5-homebrew-ui` kit — host-rendered preview with sample data):
+
+| Saves list & preview | Context menu |
+|---|---|
+| ![Saves list](docs/screenshots/saves-list.jpg) | ![Context menu](docs/screenshots/menu.jpg) |
+| **Version history & restore** | **Remotes manager (folder, WebDAV, S3, FTP, SFTP)** |
+| ![Versions](docs/screenshots/versions.jpg) | ![Remotes](docs/screenshots/remotes.jpg) |
+| **FTP form (port + active/passive mode)** | **Conflict resolution** |
+| ![FTP remote form](docs/screenshots/ftp-remote.jpg) | ![Conflict resolution](docs/screenshots/conflict-resolve.jpg) |
+
+---
+
 ## What the app does on the PS5
 
 - **PS4/PS5 save discovery**: scans `/user/home/<uid>/savedata/` for PS4 games and
