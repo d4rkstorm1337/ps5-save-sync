@@ -81,8 +81,8 @@ Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Clou
 Prérequis : `ps5-payload-sdk` (comme input-bridge), `clang`/`make`/`python3` côté hôte.
 
 ```bash
-cd /home/user/Projets/ps5/ps5-save-sync
-export PS5_PAYLOAD_SDK=/home/user/Projets/ps5/ps5-payload-sdk
+cd /chemin/vers/Projets/ps5/ps5-save-sync
+export PS5_PAYLOAD_SDK=/chemin/vers/Projets/ps5/ps5-payload-sdk
 
 # Tests hôtes (parseur SFO, crypto, repo/GC, sync/conflits, WebDAV/S3 mockés, API web)
 make host-test
@@ -162,7 +162,7 @@ via le helper Lapy `lapy.elf` embarqué (comme input-bridge), affiche son **inte
 
 ```bash
 # Envoi du payload via le loader (port 9021), comme input-bridge :
-/home/user/Projets/ps5/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
+/chemin/vers/Projets/ps5/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
   dist/PS5-Save-Sync-1.0.0.elf
 # ou :
 make send PS5_HOST=192.168.1.22 PS5_PORT=9021
