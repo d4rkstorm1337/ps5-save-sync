@@ -1,226 +1,229 @@
-# PS5 Save Sync — application PS5 (payload homebrew + dashboard web)
+# PS5 Save Sync — PS5 app (homebrew payload + web dashboard)
 
-Application PS5 **native/payload** écrite en C avec le `ps5-payload-sdk`, dans le même esprit que
-`PS5-Input-Bridge` : un ELF chargé sur la console (FW 13.60 ou build 4.xx), un état persistant dans
-`/data/ps5sync`, un dashboard web embarqué (`http://<IP_PS5>:8096/`) et des notifications PS5.
-Elle tourne en tâche de fond sur la console et synchronise **directement**
-`/user/home/<uid>/savedata/CUSAxxxxx` (PS4) et `/user/home/<uid>/savedata_prospero/PPSAxxxxx` (PS5) vers un NAS, un WebDAV perso ou un S3
-compatible — avec versioning, détection de conflits, restauration sélective et réglages depuis le
-navigateur (PC, téléphone ou navigateur PS5).
+A **native/payload PS5 application** written in C with the `ps5-payload-sdk`, in the same spirit as
+`PS5-Input-Bridge`: an ELF loaded on the console (FW 13.60 or 4.xx build), persistent state in
+`/data/ps5sync`, an embedded web dashboard (`http://<IP_PS5>:8096/`) and PS5 notifications.
+It runs in the background on the console and syncs **directly**
+`/user/home/<uid>/savedata/CUSAxxxxx` (PS4) and `/user/home/<uid>/savedata_prospero/PPSAxxxxx` (PS5)
+to a NAS, a personal WebDAV server, S3, FTP or SFTP — with versioning, conflict detection,
+selective restore and settings from the browser (PC, phone or PS5 browser).
 
-Pas de PC obligatoire, pas de compte Sony, pas d'abonnement : ton **PS Plus Cloud local et ouvert**.
+No PC required, no Sony account, no subscription: your **local and open PS Plus Cloud**.
 
 ---
 
-## Ce que l'application fait sur la PS5
+## What the app does on the PS5
 
-- **Découverte des sauvegardes PS4/PS5** : scanne `/user/home/<uid>/savedata/` pour les jeux PS4 et `/user/home/<uid>/savedata_prospero/` pour les jeux PS5 (ou `saves_root`
-  configurable), détecte `CUSAxxxxx` / `PPSAxxxxx`, lit `sce_sys/param.sfo` en C (TITLE, TITLE_ID,
-  APP_VER, CONTENT_ID, CATEGORY, ATTRIBUTE).
-- **Sync automatique en arrière-plan** : au démarrage puis toutes les `interval` secondes
-  (300 s par défaut), dans un thread dédié. Rechargement à chaud de `config.ini` à chaque cycle.
-- **Destinations distantes**
-  - `folder` : dossier local / montage NAS ou USB.
-  - `webdav` : Nextcloud, ownCloud, Caddy/Apache WebDAV (Basic auth).
-    Sur le payload ELF : HTTP/HTTPS via `libSceHttp2`/`SceSsl`. En app native 4.xx : HTTP via
-    sockets POSIX + résolution DNS `sceNetResolver` (le HTTPS public n'est pas disponible en
-    natif 4.xx — voir Limites).
-  - `s3` : MinIO, Ceph, Wasabi, Backblaze B2, Scaleway, OVH… (SigV4 HMAC-SHA256 implémenté en C,
-    path-style ou virtual-host ; HTTP/HTTPS en payload, HTTP en app native 4.xx).
-  - `ftp` : serveur FTP en mode passif (port 21 ou personnalisé, MLSD avec repli LIST).
-  - `sftp` : serveur SFTP/SSH (port 22 ou personnalisé, authentification par mot de passe)
-    via libssh2 + mbedTLS embarqués statiquement (compilés pour PS5 par
-    `native-app/tools/build-ssh-deps.sh`).
-  - Plusieurs remotes simultanés (miroir + rattrapage des snapshots manquants).
-- **Versioning content-addressed** : dépôt local `/data/ps5sync/repo` avec objets SHA-256
-  dédupliqués, manifestes de versions par titre (parent, date µs, origine, label, métadonnées SFO),
-  snapshots `local-only` pour les versions perdantes/manuellement en conflit.
-- **Détection de conflits à 3 points** (source locale / base de synchro / tête distante) avec
-  politiques `keep-both` (défaut), `newest`, `local`, `remote`, `manual`.
-  - `manual` : rien n'est écrasé, conflit affiché dans le dashboard, boutons « Garder la locale »
-    / « Appliquer la distante ».
-  - Les versions perdantes ne sont jamais perdues (historique ou `local-only` restaurable).
-  - **Les suppressions locales ne sont pas propagées** et un titre supprimé volontairement n'est
-    pas réinstallé sur le même appareil (détection via la base de synchro).
-  - Source `read_only` : les MAJ distantes sont mises en cache/en attente, jamais appliquées.
-- **Restauration sélective**
-  - Par version (ID/préfixe ou dernière), dans la sauvegarde PS5 (`mode=source`) : remplacement
-    atomique complet ou fusion de fichiers sélectionnés (checkboxes dans le dashboard).
-  - Export vers `/data/ps5sync/exports/<TITRE>-<version>/` et téléchargement fichier par fichier
-    depuis le navigateur (`/api/download`).
-  - Un retour arrière restauré dans la console est republié comme **nouvelle version** au prochain
-    sync (pas d'écrasement silencieux par la tête distante).
-- **Rétention / purge** : `gc` local et distant avec **tombstones** `pruned/<id>.manifest` pour que
-  les autres appareils ne re-poussent pas les versions purgées.
-- **Interface PS5 native (application native 4.xx)** : écran OpenGL 1080p construit avec le
-  même kit visuel que `ps5-file-explorer` (`ps5-homebrew-ui`, thème sombre bleu-acier, polices
-  Inter, rail `EMPLACEMENTS`, liste `NOM / TYPE / TAILLE / DATE`, aperçu à droite, invites
-  manette et bandeau défilant). Elle pilote directement le moteur : liste des sauvegardes
-  CUSA/PPSA, conflits, distants, versions d'un titre, restauration/export, résolution de conflit,
-  synchronisation immédiate, nettoyage et à-propos — en plus du dashboard web. Les distants
-  (dossier, WebDAV, S3, FTP, SFTP) se configurent directement depuis l'écran PS5 : `Options` →
-  `Configurer les distants` (ajout, modification, suppression avec clavier à l'écran), sans
-  passer par l'interface web.
-- **Dashboard web embarqué** (aucune dépendance externe, HTML/CSS/JS dans l'ELF) :
-  - état des remotes, dernier bilan push/pull/conflits/erreurs ;
-  - cartes de sauvegardes CUSA/PPSA, état (`synced`, `pending`, `conflict`, `error`) ;
-  - conflits + résolution en un clic ;
-  - versions d'un jeu, liste des fichiers, restauration sélective, export, téléchargement ;
-  - éditeur de `config.ini` intégré (validation avant écriture) ;
-  - purge des anciennes versions (simulation/application, locale + remotes) ;
-  - journal des 500 dernières opérations.
-- **Invisible / robuste** : notifications PS5 (`sceKernelSendNotificationRequest`) au démarrage et
-  sur conflit/erreur, log fichier + klog, fichier `stop`, PID file (arrêt de l'instance précédente
-  comme input-bridge), verrou, écritures atomiques, vérification SHA-256 à chaque copie d'objet,
-  manifestes distants validés (chemins anti-traversée, IDs recalculés), timeouts réseau.
+- **PS4/PS5 save discovery**: scans `/user/home/<uid>/savedata/` for PS4 games and
+  `/user/home/<uid>/savedata_prospero/` for PS5 games (or a configurable `saves_root`), detects
+  `CUSAxxxxx` / `PPSAxxxxx`, reads `sce_sys/param.sfo` in C (TITLE, TITLE_ID, APP_VER, CONTENT_ID,
+  CATEGORY, ATTRIBUTE).
+- **Automatic background sync**: at startup and every `interval` seconds (300 s by default), in a
+  dedicated thread. `config.ini` is reloaded on every cycle.
+- **Remote destinations**
+  - `folder`: local folder / mounted NAS or USB drive.
+  - `webdav`: Nextcloud, ownCloud, Caddy/Apache WebDAV (Basic auth). On the ELF payload:
+    HTTP/HTTPS via `libSceHttp2`/`SceSsl`. In the native 4.xx app: HTTP via POSIX sockets +
+    `sceNetResolver` DNS resolution (public HTTPS is not available in native 4.xx — see
+    Limitations).
+  - `s3`: MinIO, Ceph, Wasabi, Backblaze B2, Scaleway, OVH… (SigV4 HMAC-SHA256 implemented in C,
+    path-style or virtual-host; HTTP/HTTPS in the payload, HTTP in the native 4.xx app).
+  - `ftp`: FTP server, passive (default) or active mode, port 21 or custom, MLSD with LIST
+    fallback.
+  - `sftp`: SFTP/SSH server (port 22 or custom, password authentication) via statically embedded
+    libssh2 + mbedTLS (cross-compiled for PS5 by `native-app/tools/build-ssh-deps.sh`).
+  - Multiple simultaneous remotes (mirroring + catching up missing snapshots).
+- **Content-addressed versioning**: local repository `/data/ps5sync/repo` with deduplicated SHA-256
+  objects, per-title version manifests (parent, µs date, origin, label, SFO metadata), `local-only`
+  snapshots for losing/manually conflicting versions.
+- **3-way conflict detection** (local source / sync base / remote head) with policies `keep-both`
+  (default), `newest`, `local`, `remote`, `manual`.
+  - `manual`: nothing is overwritten, the conflict appears in the dashboard with “Keep local” /
+    “Apply remote” buttons.
+  - Losing versions are never lost (history or restorable `local-only`).
+  - **Local deletions are not propagated** and a title deliberately deleted on this device is not
+    reinstalled (detected through the sync base).
+  - `read_only` source: remote updates are cached/queued, never applied.
+- **Selective restore**
+  - By version (ID/prefix or latest), into the PS5 save (`mode=source`): full atomic replacement or
+    merge of selected files (checkboxes in the dashboard).
+  - Export to `/data/ps5sync/exports/<TITLE>-<version>/` and per-file browser download
+    (`/api/download`).
+  - A rollback restored on the console is published again as a **new version** on the next sync
+    (no silent overwrite by the remote head).
+- **Retention / cleanup**: local and remote `gc` with `pruned/<id>.manifest` **tombstones** so
+  other devices do not push purged versions again.
+- **Native PS5 interface (native 4.xx app)**: 1080p OpenGL screen built with the same visual kit as
+  `ps5-file-explorer` (`ps5-homebrew-ui`, dark blue-steel theme, Inter fonts, `PLACES` rail,
+  `NAME / TYPE / SIZE / DATE` list, right-hand preview, controller hints and scrolling ticker). It
+  directly drives the engine: CUSA/PPSA save list, conflicts, remotes, per-title versions,
+  restore/export, conflict resolution, immediate sync, cleanup and about — in addition to the web
+  dashboard. Remotes (folder, WebDAV, S3, FTP, SFTP) are configured directly from the PS5 screen:
+  `Options` → `Configure remotes` (add, edit, delete with the on-screen keyboard), without going
+  through the web interface.
+- **Embedded web dashboard** (no external dependencies, HTML/CSS/JS inside the ELF):
+  - remote status, last push/pull/conflict/error summary;
+  - CUSA/PPSA save cards, state (`synced`, `pending`, `conflict`, `error`);
+  - conflicts + one-click resolution;
+  - per-game versions, file list, selective restore, export, download;
+  - built-in `config.ini` editor (validation before writing);
+  - old-version cleanup (simulation/apply, local + remotes);
+  - log of the last 500 operations.
+- **Invisible / robust**: PS5 notifications (`sceKernelSendNotificationRequest`) at startup and on
+  conflict/error, file log + klog, `stop` file, PID file (stops the previous instance like
+  input-bridge), lock, atomic writes, SHA-256 verification on every object copy, validated remote
+  manifests (path traversal protection, recomputed IDs), network timeouts.
 
 ---
 
 ## Build
 
-Prérequis : `ps5-payload-sdk` (comme input-bridge), `clang`/`make`/`python3` côté hôte.
+Prerequisites: `ps5-payload-sdk` (like input-bridge), `clang`/`make`/`python3` on the host.
 
 ```bash
-cd /chemin/vers/Projets/ps5/ps5-save-sync
-export PS5_PAYLOAD_SDK=/chemin/vers/Projets/ps5/ps5-payload-sdk
+cd /path/to/ps5-save-sync
+export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 
-# Tests hôtes (parseur SFO, crypto, repo/GC, sync/conflits, WebDAV/S3 mockés, API web)
+# Host tests (SFO parser, crypto, repo/GC, sync/conflicts, mocked WebDAV/S3/FTP, web API)
 make host-test
 
-# ELF PS5 FW 13.60 (standard) et variante 4.xx
-LLVM_CONFIG=/usr/bin/llvm-config make ps5 ps5-4xx
+# PS5 ELF for FW 13.60 (standard) and 4.xx variant
+make ps5 ps5-4xx
 
-# Application native 4.xx + FPKG FW 4.00 (PPSA99011)
+# Native 4.xx app + FW 4.00 FPKG (PPSA99011)
 ./build-fpkg.sh
 ```
 
-> Si `prospero-lld` se plaint de `/usr/lib/llvm21/bin/ld.lld` absent, passez
-> `LLVM_CONFIG=/usr/bin/llvm-config` (même astuce que dans input-bridge). Le build produit :
+> If `prospero-lld` complains that `/usr/lib/llvm21/bin/ld.lld` is missing, pass
+> `LLVM_CONFIG=/usr/bin/llvm-config` (same workaround as in input-bridge). The build produces:
 
 ```
-dist/PS5-Save-Sync-1.0.0.elf          # payload standard (FW 13.60)
+dist/PS5-Save-Sync-1.0.0.elf          # standard payload (FW 13.60)
 dist/PS5-Save-Sync-standard.elf
 dist/PS5-Save-Sync-1.0.0-b1.elf
-dist/PS5-Save-Sync-4xx-1.0.0.elf      # payload variante FW 4.xx (-DPS5_FW4XX)
+dist/PS5-Save-Sync-4xx-1.0.0.elf      # FW 4.xx payload variant (-DPS5_FW4XX)
 dist/PS5-Save-Sync-4xx.elf
-dist/PS5-Save-Sync-4xx.pkg            # FPKG FW 4.00 (application native PPSA99011)
-dist/PS5-Save-Sync-4xx-appfolder.zip  # dossier de titre PPSA99011 pour installation par dossier
+dist/PS5-Save-Sync-4xx.pkg            # FW 4.00 FPKG (native app PPSA99011)
+dist/PS5-Save-Sync-4xx-appfolder.zip  # PPSA99011 title folder for folder-based install
 dist/SHA256SUMS-4xx.txt
 ```
 
-Le build FPKG utilise le boilerplate natif PS5 et le kit `ps5-homebrew-ui` repris de
-`ps5-file-explorer` (GPL-3.0-or-later, helper Lapy MIT) : `./build-native.sh` recopie le coeur
-de synchro dans `native-app/src/savesync`, compile l'application native
-(`NATIVE_APP PS5SYNC_UI PS5_FW4XX`) avec `eboot.bin`, `sce_module/libc.prx`, `lapy.elf`, les
-polices/assets et l'écran OpenGL `src/concepts/savesync.cpp`, puis `ps5-pkgkit` fabrique et
-vérifie le `.pkg` 4.00. Le premier build télécharge les dépendances épinglées dans
-`native-app/deps.json` (cache local `native-app/.deps`, ignoré par Git) ; le FPKG est ensuite
-vérifié par `ps5pkgkit.py verify`. Un aperçu hôte des écrans est possible avec
-`cd native-app && USE_CCACHE=0 HUI_FONT_DIR=<dossier de polices> bash tools/host-snapshots.sh build/snapshots savesync`.
+The FPKG build uses the native PS5 boilerplate and the `ps5-homebrew-ui` kit taken from
+`ps5-file-explorer` (GPL-3.0-or-later, MIT Lapy helper): `./build-native.sh` copies the sync core
+into `native-app/src/savesync`, compiles the native app (`NATIVE_APP PS5SYNC_UI PS5_FW4XX`, plus
+`PS5SYNC_LIBSSH2` for SFTP) with `eboot.bin`, `sce_module/libc.prx`, `lapy.elf`, fonts/assets and
+the OpenGL screen `src/concepts/savesync.cpp`, then `ps5-pkgkit` builds and verifies the 4.00
+`.pkg`. The first build downloads the pinned dependencies from `native-app/deps.json` (local cache
+`native-app/.deps`, ignored by Git) and cross-compiles mbedTLS/libssh2 through
+`native-app/tools/build-ssh-deps.sh`; the FPKG is then verified by `ps5pkgkit.py verify`. A host
+preview of the screens is available with
+`cd native-app && USE_CCACHE=0 HUI_FONT_DIR=<fonts folder> bash tools/host-snapshots.sh build/snapshots savesync`.
 
-> **Correctif lancement 4.xx (CE-100022-5)** : le FPKG est construit avec le layout **Kraken par
-> défaut**, **sans `--stored`**. L'ancien layout plat (`--stored`) produit l'erreur
-> `CE-100022-5` (`SCE_KERNEL_ERROR_EINVA`) au lancement sur 4.xx — même cause et même correctif
-> que pour `ps5-input-bridge` : suppression de l'option `--stored` dans `build-fpkg.sh`.
+> **4.xx launch fix (CE-100022-5)**: the FPKG is built with the **default Kraken layout**,
+> **without `--stored`**. The old flat layout (`--stored`) produces error `CE-100022-5`
+> (`SCE_KERNEL_ERROR_EINVA`) at launch on 4.xx — same cause and same fix as for
+> `ps5-input-bridge`: removing the `--stored` option in `build-fpkg.sh`.
 >
-> **Correctif crash natif 4.xx (CE-108255-1)** : en app native, l'application n'utilise plus
-> `libSceHttp2`/`libSceSsl` au démarrage ni `fnmatch`/`getaddrinfo` de `libScePosixForWebKit`
-> (modules non chargés dans une app native → crash à l'adresse 0). Les logs natifs utilisent
-> `localtime` sérialisé, le matching de fichiers est fait en C interne, le HTTP passe par des
-> sockets POSIX + `sceNetResolver`, et les libs NEEDED de l'`eboot.bin` sont désormais les mêmes
-> que l'app native input-bridge (`libSceLibcInternal`, `libkernel`, `libSceNet`,
-> `libSceSystemService`, `libSceVideoOut`). Les gros buffers locaux (SHA-256/copies 64 Ko) et
-> grosses structures sur pile (`app_config_t`, `syncc_t` ~28-30 Ko) ont été passés en tas /
-> réduits à 8 Ko, et les threads sync/TV reçoivent une pile explicite de 512 Ko (stack overflow
-> dans le thread de synchro au premier scan de sauvegarde). `sb_printf` n'utilise plus
-> `vsnprintf(NULL, 0, …)` (non supporté par certaines libc PS5 → crash à la génération de la config
-> au premier lancement), `app_init` ne fait plus sortir de `main`, et `main` ne retourne jamais en
-> mode natif (`sceSystemServiceLoadExec("exit")` à l'arrêt). Un journal de démarrage
-> `/download0/ps5sync/boot.log` trace chaque étape (`01 native...` → `07 boucle principale
-> active`) pour diagnostiquer sur la console.
+> **Native 4.xx crash fix (CE-108255-1)**: in the native app, the application no longer uses
+> `libSceHttp2`/`libSceSsl` at startup nor `fnmatch`/`getaddrinfo` from `libScePosixForWebKit`
+> (modules not loaded in a native app → crash at address 0). Native logs serialise `localtime`,
+> file matching is done in internal C, HTTP goes through POSIX sockets + `sceNetResolver`, and the
+> `eboot.bin` NEEDED libs are now the same as the input-bridge native app (`libSceLibcInternal`,
+> `libkernel`, `libSceNet`, `libSceSystemService`, `libSceVideoOut`). Large local buffers (SHA-256/
+> 64 KB copies) and large stack structures (`app_config_t`, `syncc_t` ~28-30 KB) were moved to the
+> heap / reduced to 8 KB, and the sync/UI threads get an explicit 512 KB stack (stack overflow in
+> the sync thread on the first save scan). `sb_printf` no longer uses `vsnprintf(NULL, 0, …)` (not
+> supported by some PS5 libc implementations → crash when generating the config on first launch),
+> `app_init` no longer exits `main`, and `main` never returns in native mode
+> (`sceSystemServiceLoadExec("exit")` on shutdown). A startup log `/download0/ps5sync/boot.log`
+> tracks each stage (`01 native...` → `07 main loop active`) for troubleshooting on the console.
 
-Optionnel : `make ps5` dans le Dockerfile fourni (`docker build -t ps5save-sync .`).
+Optional: `make ps5` in the provided Dockerfile (`docker build -t ps5save-sync .`).
 
-### Installation du FPKG 4.xx
+### Installing the 4.xx FPKG
 
 ```bash
-# Copier dist/PS5-Save-Sync-4xx.pkg sur la PS5 (FTP/USB) puis l'installer avec
-# votre gestionnaire de paquets FPKG habituel (loader 4.xx).
-# Ou installer le dossier de titre décompressé depuis dist/PS5-Save-Sync-4xx-appfolder.zip.
+# Copy dist/PS5-Save-Sync-4xx.pkg to the PS5 (FTP/USB) then install it with
+# your usual FPKG package manager (4.xx loader).
+# Or install the title folder extracted from dist/PS5-Save-Sync-4xx-appfolder.zip.
 ```
 
-L'application native apparaît sous le nom **PS5 Save Sync** (titre `PPSA99011`, FW requis 4.00).
-Elle utilise `/download0/ps5sync` comme dossier d'état (sandbox), demande l'élévation fichiers
-via le helper Lapy `lapy.elf` embarqué (comme input-bridge), affiche son **interface PS5 native**
-(OpenGL 1920x1080, identique au style de ps5-file-explorer) pendant que le serveur web tourne sur
-`http://<IP_PS5>:8096/`. Sans élévation disponible, l'app reste en sandbox `/download0`
-(config/interface fonctionnelles, mais accès aux sauvegardes `/user/home` limité).
+The native app appears as **PS5 Save Sync** (title `PPSA99011`, FW requirement 4.00).
+It uses `/download0/ps5sync` as its state folder (sandbox), requests filesystem elevation through
+the embedded Lapy helper `lapy.elf` (like input-bridge), displays its **native PS5 interface**
+(OpenGL 1920x1080, same style as ps5-file-explorer) while the web server runs on
+`http://<IP_PS5>:8096/`. Without elevation, the app stays in the `/download0` sandbox (config/UI
+still work, but access to `/user/home` saves is limited).
 
 ---
 
-## Déploiement sur la PS5
+## Deploying on the PS5
 
 ```bash
-# Envoi du payload via le loader (port 9021), comme input-bridge :
-/chemin/vers/Projets/ps5/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
+# Send the payload through the loader (port 9021), like input-bridge:
+/path/to/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
   dist/PS5-Save-Sync-1.0.0.elf
-# ou :
+# or:
 make send PS5_HOST=192.168.1.22 PS5_PORT=9021
 ```
 
-Pour un autochargement au démarrage, utilisez votre mécanisme habituel (payload/loader, plugin
-d'autoload type etaHEN/kstuff selon votre firmware, comme pour input-bridge). Sur FW 13.60 le
-payload élève ses credentials (`kernel_set_ucred_authid`/`caps`) pour accéder aux sauvegardes ;
-sur 4.xx utilisez l'ELF `-4xx` avec votre chargeur habituel.
+For autoload at boot, use your usual mechanism (payload/loader, autoload plugin such as
+etaHEN/kstuff depending on your firmware, like for input-bridge). On FW 13.60 the payload elevates
+its credentials (`kernel_set_ucred_authid`/`caps`) to access saves; on 4.xx use the `-4xx` ELF
+with your usual loader.
 
-Au démarrage, une notification PS5 indique `PS5 Save Sync v1.0.0 actif — Web UI: port 8096`,
-et le dashboard est disponible sur :
+At startup, a PS5 notification reads `PS5 Save Sync v1.0.0 active — Web UI: port 8096`, and the
+dashboard is available at:
 
 ```
 http://<IP_PS5>:8096/
 ```
 
-L'état vit dans `/data/ps5sync` :
+State lives in `/data/ps5sync`:
 
 ```
-/data/ps5sync/config.ini     # configuration (créée au premier lancement, 0600)
-/data/ps5sync/repo/          # objets CAS + snapshots (versioning local)
-/data/ps5sync/state.txt      # bases de synchro, conflits, local-only, journal, last_sync
-/data/ps5sync/exports/       # exports de versions restaurées
-/data/ps5sync/ps5sync.log    # journal texte
-/data/ps5sync/stop           # créer ce fichier pour arrêter proprement le payload
+/data/ps5sync/config.ini      # configuration (created on first launch, 0600)
+/data/ps5sync/repo/           # CAS objects + snapshots (local versioning)
+/data/ps5sync/state.txt       # sync bases, conflicts, local-only, log, last_sync
+/data/ps5sync/exports/        # restored version exports
+/data/ps5sync/ps5sync.log     # text log
+/data/ps5sync/stop            # create this file to stop the payload cleanly
 /data/ps5sync/ps5sync.pid
 ```
+
+In the native 4.xx app, small state files (config, state, log) stay under `/download0/ps5sync`;
+the CAS repository and exports are stored under `/data/ps5sync/repo` and `/data/ps5sync/exports`
+when elevated access to `/data` is available (to avoid the 256 MiB `/download0` quota).
 
 ---
 
 ## Configuration (`config.ini`)
 
-Modifiable directement dans `/data/ps5sync/config.ini` (ou via l'onglet **Configuration** du
-dashboard, qui valide avant d'écrire et recharge à chaud le moteur). Exemple complet :
+Editable directly in `/data/ps5sync/config.ini` (or through the dashboard **Configuration** tab,
+which validates before writing and reloads the engine on the fly). Full example:
 [`docs/example-config.ini`](docs/example-config.ini).
 
 ```ini
 [general]
-port=8096              # port du dashboard (redémarrage payload requis si changé)
-interval=300           # secondes entre deux synchros automatiques (min 5)
-policy=keep-both       # keep-both | newest | local | remote | manual
-retention=30           # versions gardées par titre lors d'une purge (0 = illimité)
-notify=1               # notifications PS5 sur conflit/erreur
-read_only=0            # 1 = ne jamais écrire dans les sauvegardes PS5 (pull en attente/cache)
-saves_root=/user/home  # racine des sauvegardes (découvre <uid>/savedata et <uid>/savedata_prospero)
+port=8096               # dashboard port (payload restart required if changed)
+interval=300            # seconds between automatic syncs (min 5)
+policy=keep-both        # keep-both | newest | local | remote | manual
+retention=30            # versions kept per title during cleanup (0 = unlimited)
+notify=1               # PS5 notifications on conflict/error
+read_only=0            # 1 = never write to PS5 saves (pull queued/cached)
+saves_root=/user/home   # saves root (discovers <uid>/savedata and <uid>/savedata_prospero)
 device_id=ps5
 
 [remote:nas]
 type=folder
-path=/data/ps5sync/remotes/nas   # ou un montage / dossier accessible sur la PS5
+path=/data/ps5sync/remotes/nas     # or any mount/folder accessible on the PS5
 
 [remote:nextcloud]
 type=webdav
-url=https://cloud.example/remote.php/dav/files/moi   # URL de base SANS le prefix
-username=moi
+url=https://cloud.example/remote.php/dav/files/user   # base URL WITHOUT the prefix
+username=user
 password=secret
-prefix=ps5sync                                       # dossier créé automatiquement (MKCOL)
+prefix=ps5sync          # folder created automatically (MKCOL)
 verify_tls=1
 
 [remote:minio]
@@ -233,103 +236,123 @@ secret_key=secret
 prefix=ps5sync
 path_style=1
 verify_tls=1
+
+[remote:ftpnas]
+type=ftp
+url=192.168.1.20
+port=2121
+ftp_mode=passive       # passive (default) or active
+username=user
+password=secret
+prefix=ps5sync
+
+[remote:sshserver]
+type=sftp
+url=192.168.1.21
+port=22
+username=user
+password=secret
+prefix=ps5sync
 ```
 
-- **WebDAV** : `url` est la racine WebDAV (Nextcloud : `https://serveur/remote.php/dav/files/<user>`),
-  `prefix` est le sous-dossier de l'application (défaut `ps5sync`), créé par `MKCOL`.
-- **S3** : `path_style=1` pour MinIO/Ceph/Wasabi/etc. ; `path_style=0` pour virtual-host.
-  Signature SigV4 (`host;x-amz-content-sha256;x-amz-date`), `ListObjectsV2` paginé.
-- **HTTPS sur PS5** : géré par `libSceHttp2` + `libSceSsl` (certificats système PS5).
-  `verify_tls` est conservé dans la config ; les tests hôtes utilisent HTTP.
-- **`saves_root`** : `/user/home` sur PS5 (découverte automatique des utilisateurs ayant
-  `<uid>/savedata` pour les sauvegardes PS4 ou `<uid>/savedata_prospero` pour les sauvegardes PS5). Peut aussi pointer directement sur un dossier `savedata` (pratique pour les
-  tests ou un dossier de travail).
+- **WebDAV**: `url` is the WebDAV root (Nextcloud: `https://server/remote.php/dav/files/<user>`),
+  `prefix` is the application subfolder (default `ps5sync`), created via `MKCOL`.
+- **S3**: `path_style=1` for MinIO/Ceph/Wasabi/etc.; `path_style=0` for virtual-host.
+  SigV4 signature (`host;x-amz-content-sha256;x-amz-date`), paginated `ListObjectsV2`.
+- **FTP / SFTP**: `url` is the host/IP (`host:port` is also accepted), `port` the server port
+  (default 21 for FTP, 22 for SFTP), `prefix` the remote directory (or URL path if present).
+  FTP supports `ftp_mode=passive` or `ftp_mode=active` (PORT/EPRT).
+- **HTTPS on PS5**: handled by `libSceHttp2` + `libSceSsl` (PS5 system certificates).
+  `verify_tls` is kept in the config; host tests use HTTP.
+- **`saves_root`**: `/user/home` on PS5 (automatically discovers users with `<uid>/savedata` for
+  PS4 saves or `<uid>/savedata_prospero` for PS5 saves). It can also point directly to a `savedata`
+  folder (handy for tests or a work folder).
 
 ---
 
-## Utilisation du dashboard
+## Using the dashboard
 
-1. **Synchroniser maintenant** : file la synchro immédiatement (thread de fond), l'UI se met à jour.
-2. **Sauvegardes** : chaque jeu CUSA/PPSA avec taille, fichiers, source (`ps5-<uid>`), état.
-3. **Versions & restauration** : liste l'historique (plus récente en haut), permet de :
-   - voir les fichiers d'une version avec cases à cocher ;
-   - **Restaurer la sélection dans la PS5** (fusion des fichiers choisis dans le dossier de save
-     actuel) ou **Restaurer dans la PS5** (remplacement complet atomique) ;
-   - **Exporter** tout ou partie vers `/data/ps5sync/exports/...` ;
-   - **télécharger** `param.sfo` ou n'importe quel fichier via `/api/download`.
-4. **Conflits** (politique `manual`) : « Garder la version locale » la publie comme nouvelle
-   version ; « Appliquer la version distante » restaure la distante et conserve la locale en
-   `local-only`.
-5. **Configuration** : édite le fichier INI brut (validation côté serveur).
-6. **Purger** : choisit `keep`, option remotes, simulation ou application.
-7. **Journal** : dernières lignes (état + fichier `ps5sync.log`).
+1. **Sync now**: queues an immediate sync (background thread), the UI refreshes.
+2. **Saves**: each CUSA/PPSA game with size, files, source (`ps4-<uid>` / `ps5-<uid>`) and state.
+3. **Versions & restore**: lists the history (newest first), lets you:
+   - view a version's files with checkboxes;
+   - **Restore selection to PS5** (merge the chosen files into the current save folder) or
+     **Restore to PS5** (full atomic replacement);
+   - **Export** all or part of it to `/data/ps5sync/exports/...` (or `/data/ps5sync/exports/` when
+     elevated);
+   - **download** `param.sfo` or any file through `/api/download`.
+4. **Conflicts** (`manual` policy): “Keep local version” publishes it as a new version; “Apply
+   remote version” restores the remote one and keeps the local one as `local-only`.
+5. **Configuration**: edits the raw INI file (server-side validation).
+6. **Clean up**: chooses `keep`, remote option, simulation or apply.
+7. **Log**: latest lines (state + `ps5sync.log` file).
 
-> ⚠ **Avant toute restauration dans une sauvegarde PS5, ferme le jeu.** L'application remplace le
-> dossier de sauvegarde de façon atomique (staging + rename) ou fusionne des fichiers ciblés ; une
-> sauvegarde active par le jeu pourrait être corrompue. En cas de doute, mets `read_only=1`.
+> ⚠ **Before restoring into a PS5 save, close the game.** The application replaces the save folder
+> atomically (staging + rename) or merges targeted files; a save in use by the game could become
+> corrupted. When in doubt, set `read_only=1`.
 
-### API HTTP (utilisée par le dashboard)
+### HTTP API (used by the dashboard)
 
-| Méthode | Route | Rôle |
+| Method | Route | Purpose |
 |---|---|---|
-| GET | `/` | Dashboard embarqué |
-| GET | `/api/status` | JSON état complet (saves, remotes, conflits, résumé, compteurs) |
-| GET | `/api/versions?title=PPSA…` | Historique des versions d'un titre |
-| GET | `/api/files?title=…&snapshot=…` | Liste des fichiers d'une version |
-| GET | `/api/download?title=…&snapshot=…&path=…` | Télécharge un fichier d'une version |
-| GET | `/api/log?lines=120` | Journal |
-| GET | `/api/config` | Contenu brut de `config.ini` |
-| POST | `/api/config` | Valide + enregistre `config.ini` (corps texte INI) |
-| POST | `/api/sync` | Demande une synchro immédiate |
+| GET | `/` | Embedded dashboard |
+| GET | `/api/status` | Full state JSON (saves, remotes, conflicts, summary, counters) |
+| GET | `/api/versions?title=PPSA…` | Version history for a title |
+| GET | `/api/files?title=…&snapshot=…` | File list for a version |
+| GET | `/api/download?title=…&snapshot=…&path=…` | Download a file from a version |
+| GET | `/api/log?lines=120` | Log |
+| GET | `/api/config` | Raw `config.ini` content |
+| POST | `/api/config` | Validate + save `config.ini` (INI text body) |
+| POST | `/api/sync` | Request an immediate sync |
 | POST | `/api/resolve` | `title=…&keep=local|remote[&source=…]` |
 | POST | `/api/restore` | `title=…&snapshot=…&mode=source|export&files=…` |
 | POST | `/api/gc` | `keep=…&remote=0|1&apply=0|1` |
 
 ---
 
-## Fonctionnement de la synchro
+## How sync works
 
-Pour chaque source (`ps5-<uid>`) et titre :
+For each source (`ps4-<uid>` / `ps5-<uid>`) and title:
 
-1. **Scan** du dossier de save : arbre déterministe (`tree_hash` = SHA-256 des chemins + tailles +
-   SHA-256 fichiers ; les mtimes ne déclenchent pas de faux changements) et `content_mtime_ns`
-   (mtime max) pour la politique `newest`.
-2. **Base** = dernier snapshot commun connu pour `(source, titre)`.
-3. **Pull des manifestes** de tous les remotes (`snapshots/<TITRE>/<id>.manifest`, une ligne
-   `snapshot_id=` + corps `PS5SYNC1` avec métadonnées, dossiers, fichiers). Les manifestes sont
-   vérifiés (SHA-256 du corps, `TITLE_ID`, chemins sûrs) avant d'entrer dans le dépôt local.
-4. **Décision** :
+1. **Scan** the save folder: deterministic tree (`tree_hash` = SHA-256 of paths + sizes + file
+   SHA-256s; mtimes do not trigger false changes) and `content_mtime_ns` (max mtime) for the
+   `newest` policy.
+2. **Base** = last known common snapshot for `(source, title)`.
+3. **Pull manifests** from all remotes (`snapshots/<TITLE>/<id>.manifest`, a `snapshot_id=` line +
+   `PS5SYNC1` body with metadata, folders and files). Manifests are verified (body SHA-256,
+   `TITLE_ID`, safe paths) before entering the local repository.
+4. **Decision**:
 
-| Local vs base | Distant vs base | Action |
+| Local vs base | Remote vs base | Action |
 |---|---|---|
-| inchangé | inchangé | rien (`up_to_date`) |
-| modifié | inchangé | snapshot `auto` (parent=base) + push |
-| inchangé | modifié | pull + application atomique dans la sauvegarde PS5 |
-| modifié | modifié, même contenu | convergence, base mise à jour |
-| modifié | modifié, différent | conflit selon `policy` |
-| absent (nouveau titre) | présent | installé sur la première source locale |
+| unchanged | unchanged | nothing (`up_to_date`) |
+| changed | unchanged | `auto` snapshot (parent=base) + push |
+| unchanged | changed | pull + atomic apply into the PS5 save |
+| changed | changed, same content | convergence, base updated |
+| changed | changed, different | conflict according to `policy` |
+| absent (new title) | present | installed on the first local source |
 
-5. **Conflits** :
-   - `keep-both` / `local` : snapshot local `conflict-keep-both` (parent=tête distante) poussé ;
-     la version distante reste dans l'historique.
-   - `remote` / `newest` (distante plus récente) : snapshot local perdant marqué `local-only`
-     (jamais poussé), puis application de la version distante. Le perdant reste restaurable.
-   - `manual` : snapshot local `conflict-local` `local-only` + conflit actif dans
-     `state.txt`, état `conflict` dans l'UI.
-6. **Rattrapage** : les snapshots locaux non `local-only` absents d'un remote (push ayant échoué,
-   nouveau remote, snapshot reçu d'un autre remote) sont poussés, sauf s'ils sont dans une
-   tombstone `pruned/<id>.manifest` de ce remote.
-7. **Têtes distantes** : choisies par profondeur dans la chaîne de parents puis date puis ID
-   (robuste aux horloges décalées entre PS5/PC).
+5. **Conflicts**:
+   - `keep-both` / `local`: local `conflict-keep-both` snapshot (parent=remote head) pushed; the
+     remote version stays in history.
+   - `remote` / `newest` (remote newer): losing local snapshot marked `local-only` (never pushed),
+     then the remote version is applied. The loser remains restorable.
+   - `manual`: local `conflict-local` `local-only` snapshot + active conflict in `state.txt`,
+     `conflict` state in the UI.
+6. **Catch-up**: local non-`local-only` snapshots missing from a remote (failed push, new remote,
+   snapshot received from another remote) are pushed, unless they are in that remote's
+   `pruned/<id>.manifest` tombstone.
+7. **Remote heads**: chosen by parent-chain depth, then date, then ID (robust to clock skew between
+   PS5/PC).
 
-Le format des manifestes et le layout du dépôt :
+Manifest format and repository layout:
 
 ```
 repo/
-  objects/ab/cdef…sha256           # objets immuables (contenu des fichiers)
-  snapshots/<TITRE>/<id>.manifest  # versions
-remote/
-  objects/…  snapshots/…  pruned/<id>.manifest   # tombstones de purge distante
+  objects/ab/cdef…sha256            # immutable objects (file contents)
+  snapshots/<TITLE>/<id>.manifest   # versions
+  remote/
+    objects/… snapshots/… pruned/<id>.manifest   # remote cleanup tombstones
 ```
 
 ---
@@ -340,59 +363,62 @@ remote/
 make host-test
 ```
 
-4 binaires de test C (229 vérifications) :
+5 C test binaries (267 checks):
 
-- `test_core` : SHA-256/HMAC/base64, parseur/encodeur `param.sfo`, config INI, arbre/CAS,
-  manifestes (roundtrip + rejet traversée de chemin), état, GC local.
-- `test_sync` : deux « appareils » simulés sur un remote dossier : push/pull/idempotence,
-  versioning + retour arrière, `keep-both`, `newest`/`remote` avec perdant `local-only`,
-  `manual` + `resolve local/remote`, suppression non propagée, source lecture seule, mode local
-  seul, GC + tombstones sans résurrection.
-- `test_remote` : serveur HTTP mocké en C — cycle complet WebDAV (PROPFIND/MKCOL/PUT/GET/HEAD/
-  DELETE, Basic auth, auth refusée) et S3 (SigV4 vérifiée côté mock, payload hash, ListObjectsV2
-  paginé, PUT/GET/HEAD/DELETE).
-- `test_app` : serveur web réel + app : page HTML, `/api/status`, versions, fichiers, download,
-  config GET/POST (validation + rechargement), export sélectif, restauration source, GC simulation,
-  journal, demande de sync.
+- `test_core` (72 checks): SHA-256/HMAC/base64, `param.sfo` parser/encoder, INI config,
+  tree/CAS, manifests (roundtrip + path traversal rejection), state, local GC.
+- `test_sync` (112 checks): two simulated “devices” on a folder remote: push/pull/idempotence,
+  versioning + rollback, `keep-both`, `newest`/`remote` with `local-only` loser, `manual` +
+  `resolve local/remote`, deletions not propagated, read-only source, local-only mode, GC +
+  tombstones without resurrection, PS5 `savedata_prospero` discovery, local saves shown when a
+  remote is unreachable.
+- `test_remote` (31 checks): C mocked HTTP server — full WebDAV cycle (PROPFIND/MKCOL/PUT/GET/HEAD/
+  DELETE, Basic auth, refused auth) and S3 (SigV4 verified on the mock side, payload hash,
+  paginated ListObjectsV2, PUT/GET/HEAD/DELETE).
+- `test_ftp` (18 checks): mocked FTP server — full cycle (login, MKD, MLSD/LIST, STOR, RETR, SIZE,
+  DELE) in both passive and active modes.
+- `test_app` (34 checks): real web server + app: HTML page, `/api/status`, versions, files,
+  download, config GET/POST (validation + reload), selective export, source restore, GC simulation,
+  log, sync request.
 
-Le binaire hôte `build/ps5sync-host` peut aussi tourner sur PC avec
-`PS5SYNC_STATE_DIR=/tmp/test ./build/ps5sync-host` (même code que le payload, sans couche PS5).
+The host binary `build/ps5sync-host` can also run on a PC with
+`PS5SYNC_STATE_DIR=/tmp/test ./build/ps5sync-host` (same code as the payload, without the PS5
+layer).
 
 ---
 
-## Limites / notes honnêtes
+## Limitations / honest notes
 
-- Nécessite une **PS5 jailbreakée** et un chargeur de payload (comme input-bridge). L'accès en
-  écriture à `/user/home/<uid>/savedata` dépend de l'élévation de credentials (testée sur le
-  modèle input-bridge FW 13.60 ; à valider sur ta console).
-- L'outil **ne déchiffre pas** les sauvegardes PS5 et ne contourne aucune protection Sony : il
-  synchronise les fichiers tels quels (opaques) et lit `param.sfo` en clair. Il fonctionne avec
-  les dossiers de sauvegardes accessibles sur PS5 jailbreakée (savedata vivant) ; pas de support
-  des conteneurs chiffrés Sony destinés à l'export USB officiel.
-- **Ferme le jeu** avant restauration dans la console (ou `read_only=1`).
-- Les objets distants (PUT/GET) sont chargés en mémoire (comme les buffers HTTP) : les
-  sauvegardes volumineuses consomment d'autant de RAM pendant le transfert.
-- **HTTPS / cloud public** : le payload ELF (FW 13.60) utilise `libSceHttp2`/`libSceSsl` (HTTP et
-  HTTPS). L'app native 4.xx utilise des sockets HTTP simples + `sceNetResolver` (pas de TLS
-  embarqué) : les remotes `folder` et WebDAV/S3 en `http://` (MinIO/NAS/Nextcloud local) sont
-  supportés ; pour du HTTPS en 4.xx natif il faudrait embarquer libcurl/OpenSSL via PacBrew
-  (non inclus, et de toute façon l'élévation Lapy casse les certificats publics de `sceSsl`
-  d'après la doc du boilerplate). Les tests hôtes valident WebDAV/S3 en HTTP.
-- SFTP (libssh2 + mbedTLS embarqués dans l'app native) accepte la clé d'hôte du serveur sans
-  vérification de type `known_hosts` ; l'authentification se fait par mot de passe. Le payload
-  ELF garde FTP mais pas SFTP (stub) ; l'app native 4.xx supporte FTP et SFTP.
-- ELF compilé (standard + 4xx) et testé en simulation hôte complète ; FPKG/native compilé et
-  validé structurellement. Exécution réelle sur console 4.xx en cours de validation utilisateur
-  (voir `/download0/ps5sync/boot.log` et `/download0/ps5sync/ps5sync.log` en cas de souci).
-- Le FPKG/application native est fourni (`dist/PS5-Save-Sync-4xx.pkg` et le dossier zippé) en
-  plus du payload ELF ; le dashboard web reste accessible depuis le navigateur de la PS5 ou de
-  n'importe quel appareil du réseau.
+- Requires a **jailbroken PS5** and a payload loader (like input-bridge). Write access to
+  `/user/home/<uid>/savedata` depends on credential elevation (tested with the input-bridge model
+  on FW 13.60; validate on your console).
+- The tool **does not decrypt** PS5 saves and bypasses no Sony protection: it syncs files as-is
+  (opaque) and reads `param.sfo` in clear. It works with save folders accessible on a jailbroken
+  PS5 (live savedata); no support for Sony encrypted containers intended for official USB export.
+- **Close the game** before restoring on the console (or use `read_only=1`).
+- Remote objects (PUT/GET) are loaded in memory (like HTTP buffers): large saves use that much RAM
+  during transfer.
+- **HTTPS / public cloud**: the ELF payload (FW 13.60) uses `libSceHttp2`/`libSceSsl` (HTTP and
+  HTTPS). The native 4.xx app uses plain HTTP sockets + `sceNetResolver` (no embedded TLS):
+  `folder` and WebDAV/S3 remotes over `http://` (MinIO/local NAS/Nextcloud) are supported; HTTPS
+  in native 4.xx would require embedding libcurl/OpenSSL via PacBrew (not included, and Lapy
+  elevation breaks `sceSsl` public certificates per the boilerplate docs anyway). Host tests
+  validate WebDAV/S3 over HTTP.
+- SFTP (libssh2 + mbedTLS embedded in the native app) accepts the server host key without a
+  `known_hosts`-style verification; authentication uses a password. The ELF payload keeps FTP but
+  not SFTP (stub); the native 4.xx app supports both FTP and SFTP.
+- ELF compiled (standard + 4xx) and tested in full host simulation; FPKG/native compiled and
+  structurally validated. Real execution on a 4.xx console is being validated by the user (see
+  `/download0/ps5sync/boot.log` and `/download0/ps5sync/ps5sync.log` if anything goes wrong).
+- The FPKG/native app is provided (`dist/PS5-Save-Sync-4xx.pkg` and the zipped folder) in addition
+  to the ELF payload; the web dashboard remains reachable from the PS5 browser or any device on the
+  network.
 
-## Licence
+## License
 
-MIT pour l'application Save Sync — voir [LICENSE](LICENSE). Les outils de packaging natif, le
-runtime shim et le kit UI `ps5-homebrew-ui` repris de `ps5-file-explorer` sont sous
-GPL-3.0-or-later (`native-app/LICENSE`, `native-app/THIRD_PARTY_NOTICES.md`) ; le helper Lapy
-embarqué est sous MIT (`licenses/Lapy-MIT.txt` dans le dossier/FPKG). Architecture et conventions
-de déploiement inspirées de `ps5-input-bridge` et `ps5-file-explorer` (même SDK, même logique
-payload/native, même kit visuel).
+MIT for the Save Sync application — see [LICENSE](LICENSE). The native packaging tools, runtime
+shim and the `ps5-homebrew-ui` UI kit taken from `ps5-file-explorer` are under GPL-3.0-or-later
+(`native-app/LICENSE`, `native-app/THIRD_PARTY_NOTICES.md`); the embedded Lapy helper is under MIT
+(`licenses/Lapy-MIT.txt` in the app folder/FPKG). Architecture and deployment conventions inspired
+by `ps5-input-bridge` and `ps5-file-explorer` (same SDK, same payload/native logic, same visual
+kit).

@@ -1,83 +1,85 @@
-# Comment fonctionne PS5 Save Sync
+# How PS5 Save Sync works
 
 ```
                 PS5 (payload ELF, /data/ps5sync)
  ┌──────────────────────────────────────────────────────────────────────┐
- │  main.c     : elevation creds, stop flag/PID, web_poll, signaux      │
- │  sync thread: boucle auto (interval / demande UI), verrou app        │
- │   ├─ source.c : /user/home/<uid>/savedata/{CUSA,PPSA} + param.sfo    │
- │   ├─ repo.c   : arbre SHA-256, CAS objects/xx/sha, manifests         │
- │   ├─ state.c  : bases, conflits, local-only, journal (state.txt)     │
- │   ├─ remote.c : folder | WebDAV | S3 (SigV4)                         │
- │   │    └─ http.c : SceHttp2+SceSsl sur PS5 / client HTTP hote tests  │
- │   └─ sync.c   : 3-way sync, conflits, push/pull, restore, gc         │
- │  web.c      : dashboard embarqué + API JSON (port 8096)              │
- │  dashboard.cpp (app native) : dashboard TV VideoOut 1920x1080        │
- │    └─ lit app_get_snapshot() (cache JSON/état protégé) en boucle      │
+ │  main.c     : credential elevation, stop flag/PID, web poll, signals │
+ │  sync thread: auto loop (interval / UI request), app lock            │
+ │   ├─ source.c : /user/home/<uid>/savedata{,_prospero}/ + param.sfo   │
+ │   ├─ repo.c   : SHA-256 tree, CAS objects/xx/sha, manifests          │
+ │   ├─ state.c  : bases, conflicts, local-only, log (state.txt)        │
+ │   ├─ remote.c : folder | WebDAV | S3 (SigV4) | FTP | SFTP            │
+ │   │    ├─ http.c : SceHttp2+SceSsl on PS5 / host HTTP client tests   │
+ │   │    └─ ftp.c / sftp.c : passive+active FTP / libssh2+mbedTLS SFTP │
+ │   └─ sync.c   : 3-way sync, conflicts, push/pull, restore, gc        │
+ │  web.c      : embedded dashboard + JSON API (port 8096)              │
+ │  native UI  : OpenGL 1080p screen (ps5-homebrew-ui, same as explorer)│
+ │    └─ reads app_get_snapshot() (protected state cache) in a loop     │
  └──────────────────────────────────────────────────────────────────────┘
-        │ /data/ps5sync/repo (local)           │ réseau / dossier
+        │ /data/ps5sync/repo (local)           │ network / folder
         ▼                                      ▼
-   versioning local                    NAS / WebDAV / S3 perso
+   local versioning                    NAS / WebDAV / S3 / FTP / SFTP
 ```
 
-## Cycle de synchronisation
+## Sync cycle
 
-1. `pull_manifests()` liste `snapshots/` et `pruned/` sur chaque remote, télécharge les manifestes
-   inconnus dans le dépôt local après validation (SHA-256 du corps, titre, chemins).
-2. `source_discover()` trouve les racines : `/user/home/<uid>/savedata` (ou `saves_root` direct).
-3. `source_scan()` liste les dossiers `CUSAxxxxx`/`PPSAxxxxx` et lit `param.sfo`.
-4. Pour chaque `(source, titre)`, `sync_one()` construit l'arbre local (`tree_hash`,
-   `content_mtime_ns`), charge la base et la tête distante (profondeur de chaîne de parents puis
-   date), puis applique la machine d'état 3-way :
-   - push si seul le local a changé ;
-   - pull + `source_apply_manifest()` (staging + rename atomique) si seul le distant a changé ;
-   - convergence si les arbres sont identiques ;
-   - conflit sinon (`keep-both`, `local`, `remote`, `newest`, `manual`).
-5. Les nouveaux snapshots sont poussés immédiatement : objets manquants (HEAD puis PUT), puis
-   manifeste. En cas d'échec réseau, la base n'est pas avancée et le snapshot est re-tenté au
-   cycle suivant (dédoublonné par `parent + tree_hash`).
-6. Les titres présents uniquement à distance et jamais connus de cet appareil sont installés sur
-   la première source (sauf `read_only` ou suppression locale volontaire = base existante).
-7. `push_missing()` rattrape les snapshots locaux absents d'un remote, sauf `local-only` et
+1. `pull_manifests()` lists `snapshots/` and `pruned/` on each remote, downloads unknown manifests
+   into the local repository after validation (body SHA-256, title, paths).
+2. `source_discover()` finds the roots: `/user/home/<uid>/savedata` and
+   `/user/home/<uid>/savedata_prospero` (or `saves_root` directly).
+3. `source_scan()` lists the `CUSAxxxxx`/`PPSAxxxxx` folders and reads `param.sfo`.
+4. For each `(source, title)`, `sync_one()` builds the local tree (`tree_hash`,
+   `content_mtime_ns`), loads the base and the remote head (parent-chain depth then date), then
+   applies the 3-way state machine:
+   - push if only the local side changed;
+   - pull + `source_apply_manifest()` (staging + atomic rename) if only the remote side changed;
+   - convergence if the trees are identical;
+   - conflict otherwise (`keep-both`, `local`, `remote`, `newest`, `manual`).
+5. New snapshots are pushed immediately: missing objects (HEAD then PUT), then the manifest. On
+   network failure the base is not advanced and the snapshot is retried on the next cycle
+   (deduplicated by `parent + tree_hash`).
+6. Titles that only exist remotely and have never been seen by this device are installed on the
+   first source (except `read_only` or a deliberate local deletion = existing base).
+7. `push_missing()` catches up local snapshots missing from a remote, except `local-only` and
    `pruned` (tombstones).
-8. `state_save()` atomique + `state_add_log()` + cache JSON du dashboard.
+8. Atomic `state_save()` + `state_add_log()` + dashboard JSON cache.
 
-## Conflits et versions perdantes
+## Conflicts and losing versions
 
-- Un snapshot `local-only` (état `local_only` dans `state.txt`) n'est jamais poussé
-  automatiquement. Il reste listé, restaurable et exportable.
-- `resolve --keep local` réutilise le snapshot local en conflit, le démarque `local-only`, le
-  pousse comme nouvelle tête (parent = tête distante), met la base à jour et clôt le conflit.
-- `resolve --keep remote` applique la tête distante dans la sauvegarde PS5, conserve la version
-  locale en `local-only`, met la base à jour et clôt le conflit.
+- A `local-only` snapshot (`local_only` state in `state.txt`) is never pushed automatically. It
+  remains listed, restorable and exportable.
+- `resolve --keep local` reuses the conflicting local snapshot, unmarks `local-only`, pushes it as
+  the new head (parent = remote head), updates the base and closes the conflict.
+- `resolve --keep remote` applies the remote head into the PS5 save, keeps the local version as
+  `local-only`, updates the base and closes the conflict.
 
-## Restauration
+## Restore
 
-- `mode=source` sans filtre : `source_apply_manifest()` écrit dans un dossier staging
-  `.ps5sync-<titre>-tmp-…`, vérifie chaque objet SHA-256, puis renomme l'ancien dossier en
-  `.ps5sync-<titre>-old-…`, le staging vers `<TITRE>`, et supprime l'ancien (rollback en cas
-  d'échec).
-- `mode=source` avec `files=` (motifs globs séparés par virgule/point-virgule/retour ligne) :
-  fusion ciblée des fichiers dans le dossier existant (écriture atomique par fichier).
-- `mode=export` : écrit dans `/data/ps5sync/exports/<TITRE>-<version>/` (ou dossier fourni).
-- Si des objets manquent localement, ils sont retéléchargés depuis les remotes et vérifiés avant
-  écriture.
+- `mode=source` without a filter: `source_apply_manifest()` writes into a staging folder
+  `.ps5sync-<title>-tmp-…`, verifies each object's SHA-256, then renames the old folder to
+  `.ps5sync-<title>-old-…`, moves the staging folder to `<TITLE>`, and deletes the old one
+  (rollback on failure).
+- `mode=source` with `files=` (glob patterns separated by comma/semicolon/newline): targeted merge
+  of files into the existing folder (atomic write per file).
+- `mode=export`: writes to `/data/ps5sync/exports/<TITLE>-<version>/` (or a supplied folder).
+- If objects are missing locally, they are downloaded again from the remotes and verified before
+  writing.
 
-## Rétention distante et tombstones
+## Remote retention and tombstones
 
-`gc --remote --apply` (dashboard ou API) garde les `keep` versions les plus récentes par titre sur
-chaque remote, écrit `pruned/<id>.manifest`, supprime les manifestes purgés et les objets non
-référencés. Les autres appareils lisent `pruned/` au `pull_manifests()` et ne re-poussent jamais
-ces IDs. Le GC local garde les `keep` dernières versions + toutes les bases de synchro.
+`gc --remote --apply` (dashboard or API) keeps the `keep` most recent versions per title on each
+remote, writes `pruned/<id>.manifest`, deletes purged manifests and unreferenced objects. Other
+devices read `pruned/` in `pull_manifests()` and never push those IDs again. Local GC keeps the
+`keep` latest versions + all sync bases.
 
-## Sécurité et fiabilité
+## Security and reliability
 
-- Manifestes : `snapshot_id = SHA-256(corps)`, vérifié au chargement distant ; chemins relatifs
-  validés (pas de `..`, pas de chemin absolu, pas de `\\`), taille/empreintes vérifiées.
-- Objets : nom = SHA-256 du contenu, vérifié à l'écriture et à chaque lecture/restauration.
-- Écritures atomiques (`*.tmp` + `rename`), permissions sensibles `0600` pour `config.ini` et
+- Manifests: `snapshot_id = SHA-256(body)`, verified when loading from a remote; relative paths
+  validated (no `..`, no absolute path, no `\`), sizes/hashes verified.
+- Objects: name = SHA-256 of contents, verified on write and on every read/restore.
+- Atomic writes (`*.tmp` + `rename`), sensitive permissions `0600` for `config.ini` and
   `state.txt`.
-- Accès concurrent : mutex applicatif autour du dépôt/état, mutex de requête pour déclencher une
-  synchro sans bloquer le serveur web ; cache JSON du dashboard servi sans verrou.
-- Réseau : timeouts sockets (hôte) / `SceHttp2` (PS5), code HTTP vérifié, aucun remote joignable =
-  synchro reportée sans modifier les bases.
+- Concurrency: app mutex around repository/state, request mutex to trigger a sync without blocking
+  the web server; dashboard JSON cache served without lock.
+- Network: socket timeouts (host) / `SceHttp2` (PS5), HTTP status checked, no reachable remote =
+  sync deferred without modifying bases.
