@@ -240,6 +240,7 @@ def main() -> int:
     ap.add_argument("--build", action="store_true", help="lance ./build-fpkg.sh avant publication")
     ap.add_argument("--public", action="store_true", help="rend le dépôt public (défaut: privé)")
     ap.add_argument("--draft", action="store_true", help="release en brouillon")
+    ap.add_argument("--force", action="store_true", help="force-push (après réécriture d'historique)")
     ap.add_argument("--skip-push", action="store_true", help="ne pousse pas le code")
     ap.add_argument("--skip-release", action="store_true", help="ne crée pas la release")
     ap.add_argument("--allow-dirty", action="store_true", help="autorise un arbre git sale")
@@ -292,7 +293,12 @@ def main() -> int:
         auth_url = f"https://x-access-token:{urllib.parse.quote(token, safe='')}@github.com/{owner}/{args.repo}.git"
         print(f"[git] push HEAD -> {full_name}:{args.branch}")
         if not args.dry_run:
-            git("push", "--porcelain", auth_url, f"HEAD:refs/heads/{args.branch}", secret=token)
+            push_cmd = ["push", "--porcelain"]
+            if args.force:
+                push_cmd.insert(1, "--force")
+            git(*push_cmd, auth_url, f"HEAD:refs/heads/{args.branch}", secret=token)
+            if args.force and not args.skip_release:
+                git("push", "--force", "--porcelain", auth_url, f"HEAD:refs/tags/{tag}", secret=token)
             existing = git("remote", check=False)
             if "origin" in existing.split():
                 git("remote", "set-url", "origin", clean_url, check=False)
