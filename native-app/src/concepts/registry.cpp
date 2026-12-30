@@ -1,4 +1,4 @@
-// PS5 Save Sync - the single screen of the application.
+// Dark-Sync - the single screen of the application.
 #include "concepts/concepts.hpp"
 namespace hui::app
 {

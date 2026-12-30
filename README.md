@@ -1,4 +1,4 @@
-# PS5 Save Sync — PS5 app (homebrew payload + web dashboard)
+# Dark-Sync — PS5 app (homebrew payload + web dashboard)
 
 A **native/payload PS5 application** written in C with the `ps5-payload-sdk`, in the same spirit as
 `PS5-Input-Bridge`: an ELF loaded on the console (FW 13.60 or 4.xx build), persistent state in
@@ -79,11 +79,11 @@ Native PS5 interface (1080p OpenGL, `ps5-homebrew-ui` kit — host-rendered prev
   `Options` → `Configure remotes` (add, edit, delete with the on-screen keyboard), without going
   through the web interface.
 - **About cracktro**: the `About` screen is a full-screen demoscene cracktro with starfield, sine
-  scroller, logo and 11 automatic tableaux (new effects every 10 seconds) — copper/raster bars,
-  plasma, moire, fire/water ripples, rotozoomer, bobs/shadebobs, checkerboard, glitch/dithering/
-  halftone, tunnel/twisted bars, voxel landscape/Mode 7, wireframe/flat/Phong/Glenz, sphere/cube
-  mapping, fake bump mapping, dot sphere, fractals, metaballs, particles, bloom, god rays, DoF,
-  motion blur and feedback trails. The D-pad switches tableaux manually.
+  scroller, logo and 8 automatic tableaux (new tableau every 10 seconds) — copper/raster bars and
+  feedback trails, plasma/moire/glitch/dithering/halftone, tunnel/twisted bars/radial zoom blur,
+  fire/water ripples/metaballs, wireframe/flat/Phong shading/Glenz vectors, sphere and cube
+  mapping, bobs/shadebobs/dot sphere/particles, bloom/god rays/feedback. The D-pad switches
+  tableaux manually. The same scroller text is used by the main screen ticker.
 - **Embedded web dashboard** (no external dependencies, HTML/CSS/JS inside the ELF):
   - remote status, last push/pull/conflict/error summary;
   - CUSA/PPSA save cards, state (`synced`, `pending`, `conflict`, `error`);
@@ -121,13 +121,13 @@ make ps5 ps5-4xx
 > `LLVM_CONFIG=/usr/bin/llvm-config` (same workaround as in input-bridge). The build produces:
 
 ```
-dist/PS5-Save-Sync-1.0.0.elf          # standard payload (FW 13.60)
-dist/PS5-Save-Sync-standard.elf
-dist/PS5-Save-Sync-1.0.0-b1.elf
-dist/PS5-Save-Sync-4xx-1.0.0.elf      # FW 4.xx payload variant (-DPS5_FW4XX)
-dist/PS5-Save-Sync-4xx.elf
-dist/PS5-Save-Sync-4xx.pkg            # FW 4.00 FPKG (native app PPSA99011)
-dist/PS5-Save-Sync-4xx-appfolder.zip  # PPSA99011 title folder for folder-based install
+dist/Dark-Sync-1.0.0.elf          # standard payload (FW 13.60)
+dist/Dark-Sync-standard.elf
+dist/Dark-Sync-1.0.0-b1.elf
+dist/Dark-Sync-4xx-1.0.0.elf      # FW 4.xx payload variant (-DPS5_FW4XX)
+dist/Dark-Sync-4xx.elf
+dist/Dark-Sync-4xx.pkg            # FW 4.00 FPKG (native app PPSA99011)
+dist/Dark-Sync-4xx-appfolder.zip  # PPSA99011 title folder for folder-based install
 dist/SHA256SUMS-4xx.txt
 ```
 
@@ -166,12 +166,12 @@ Optional: `make ps5` in the provided Dockerfile (`docker build -t ps5save-sync .
 ### Installing the 4.xx FPKG
 
 ```bash
-# Copy dist/PS5-Save-Sync-4xx.pkg to the PS5 (FTP/USB) then install it with
+# Copy dist/Dark-Sync-4xx.pkg to the PS5 (FTP/USB) then install it with
 # your usual FPKG package manager (4.xx loader).
-# Or install the title folder extracted from dist/PS5-Save-Sync-4xx-appfolder.zip.
+# Or install the title folder extracted from dist/Dark-Sync-4xx-appfolder.zip.
 ```
 
-The native app appears as **PS5 Save Sync** (title `PPSA99011`, FW requirement 4.00).
+The native app appears as **Dark-Sync** (title `PPSA99011`, FW requirement 4.00).
 It uses `/download0/ps5sync` as its state folder (sandbox), requests filesystem elevation through
 the embedded Lapy helper `lapy.elf` (like input-bridge), displays its **native PS5 interface**
 (OpenGL 1920x1080, same style as ps5-file-explorer) while the web server runs on
@@ -185,7 +185,7 @@ still work, but access to `/user/home` saves is limited).
 ```bash
 # Send the payload through the loader (port 9021), like input-bridge:
 /path/to/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
-  dist/PS5-Save-Sync-1.0.0.elf
+  dist/Dark-Sync-1.0.0.elf
 # or:
 make send PS5_HOST=192.168.1.22 PS5_PORT=9021
 ```
@@ -195,7 +195,7 @@ etaHEN/kstuff depending on your firmware, like for input-bridge). On FW 13.60 th
 its credentials (`kernel_set_ucred_authid`/`caps`) to access saves; on 4.xx use the `-4xx` ELF
 with your usual loader.
 
-At startup, a PS5 notification reads `PS5 Save Sync v1.0.0 active — Web UI: port 8096`, and the
+At startup, a PS5 notification reads `Dark-Sync v1.0.0 active — Web UI: port 8096`, and the
 dashboard is available at:
 
 ```
@@ -433,7 +433,7 @@ layer).
 - ELF compiled (standard + 4xx) and tested in full host simulation; FPKG/native compiled and
   structurally validated. Real execution on a 4.xx console is being validated by the user (see
   `/download0/ps5sync/boot.log` and `/download0/ps5sync/ps5sync.log` if anything goes wrong).
-- The FPKG/native app is provided (`dist/PS5-Save-Sync-4xx.pkg` and the zipped folder) in addition
+- The FPKG/native app is provided (`dist/Dark-Sync-4xx.pkg` and the zipped folder) in addition
   to the ELF payload; the web dashboard remains reachable from the PS5 browser or any device on the
   network.
 

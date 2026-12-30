@@ -109,7 +109,7 @@ int main(void) {
 
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
     CHECK(http_get(url, &resp) == 0 && resp.status == 200);
-    CHECK(strstr((char *)resp.body.data, "PS5 Save Sync") != NULL);
+    CHECK(strstr((char *)resp.body.data, "Dark-Sync") != NULL);
     http_response_free(&resp);
 
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/api/status", port);

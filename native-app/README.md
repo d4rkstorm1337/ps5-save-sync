@@ -98,7 +98,7 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 ## Installation sur la PS5
 
 Le paquet est prévu pour un **FPKG FW 4.xx** (layout Kraken, sans `--stored`),
-comme `PS5-Save-Sync-4xx.pkg` et `PS5-Input-Bridge-4xx.pkg` :
+comme `Dark-Sync-4xx.pkg` et `PS5-Input-Bridge-4xx.pkg` :
 
 ```bash
 # Construit native-app/dist/PPSA99012, puis dist/PS5-File-Explorer-4xx.pkg

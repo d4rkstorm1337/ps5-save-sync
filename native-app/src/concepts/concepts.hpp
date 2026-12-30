@@ -1,4 +1,4 @@
-// PS5 Save Sync - factories of UI designs.
+// Dark-Sync - factories of UI designs.
 #pragma once
 #include "app/concept.hpp"
 #include <memory>

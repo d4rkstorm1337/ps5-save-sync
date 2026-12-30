@@ -1,4 +1,4 @@
-// PS5 Save Sync — About cracktro: starfield, sine scroller, 11 demoscene tableaux.
+// Dark-Sync — About cracktro: starfield, sine scroller, 8 demoscene tableaux.
 // Copyright (C) 2026 BlackBearReloaded
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -22,7 +22,13 @@ const Color kCrackAccent = Color::rgb(0x5aa9ff);
 const Color kCrackInk = Color::rgb(0xe8ecf3);
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kSceneTime = 10.0f;
-constexpr int kSceneCount = 11;
+constexpr int kSceneCount = 8;
+// Original tableau ids kept: 2 (rotozoomer), 5 (voxel/Mode 7) and 9 (fractals) were dropped.
+constexpr int kSceneIds[kSceneCount] = {0, 1, 3, 4, 6, 7, 8, 10};
+inline constexpr std::string_view kScrollerText =
+    "Dark-Sync by Darkstorm - hello to the whole PS5 scene, and especially IDiOT-SQUAD because "
+    "you deserve it :). Oh, and DED FR: fuck you and fuck yourself; same for Logic-Sunrise, "
+    "the shame of the PS5 scene :) ";
 
 inline Color hsv(float hue, float saturation, float value, float alpha = 1.0f)
 {
@@ -73,24 +79,6 @@ inline Color mixc(Color a, Color b, float t)
             a.a + (b.a - a.a) * t};
 }
 
-inline const char *scene_name(int index)
-{
-    static const char *const kNames[kSceneCount] = {
-        "STARFIELD · COPPER BARS / RASTER BARS · FEEDBACK / TRAILS",
-        "PLASMA · MOIRE · GLITCH / DITHERING / HALFTONE",
-        "ROTOZOOMER · CHECKERBOARD · BUMP MAPPING (2D FAKE)",
-        "TUNNEL · TWISTER / TWISTED BAR · RADIAL BLUR / ZOOM BLUR",
-        "FIRE · WATER / RIPPLES · METABALLS",
-        "VOXEL LANDSCAPE · FLOOR / PLANE CASTING (MODE 7) · SHADOW VOLUMES / SHADOW MAPPING",
-        "WIREFRAME · FLAT SHADING · PHONG SHADING · GLENZ VECTORS",
-        "SPHERE MAPPING / ENVIRONMENT MAPPING · CUBE MAPPING / REFLECTIONS",
-        "BOBS (BLITTER OBJECTS) · SHADEOBS · DOT SPHERE / DOT MORPHING · PARTICLE SYSTEMS",
-        "FRACTALES (MANDELBROT · JULIA · MANDELBULB) · DEPTH OF FIELD (DoF) · MOTION BLUR",
-        "BLOOM / GLOW · GOD RAYS · FEEDBACK / TRAILS · GLITCH / DITHERING",
-    };
-    return kNames[std::clamp(index, 0, kSceneCount - 1)];
-}
-
 // ---- shared demoscene pieces ---------------------------------------------
 inline void draw_stars(gfx::DrawList &list, float time, float speed, int count, float alpha)
 {
@@ -124,7 +112,7 @@ inline void draw_stars(gfx::DrawList &list, float time, float speed, int count, 
 
 inline void draw_logo(gfx::DrawList &list, const ui::Fonts &fonts, float time, bool trails)
 {
-    constexpr std::string_view kTitle = "PS5 SAVE SYNC";
+    constexpr std::string_view kTitle = "DARK-SYNC";
     constexpr float kSize = 46.0f;
     const float width = fonts.pixel.measure(kTitle, kSize);
     const float start = 960.0f - width * 0.5f;
@@ -163,9 +151,6 @@ inline void draw_logo(gfx::DrawList &list, const ui::Fonts &fonts, float time, b
         ui::text(list, fonts.pixel, one, x, y, kSize, tint);
         x += w;
     }
-    ui::text(list, fonts.semibold,
-             ui::upper(lang::t("à propos · cracktro", "about · cracktro")), 960.0f, 158.0f,
-             16.0f, Color::rgb(0x9ec5ff, 0.78f), gfx::Align::center, 4.0f);
 }
 
 // ---- 0: stars, copper / raster bars, logo feedback ------------------------
@@ -1025,14 +1010,7 @@ inline void draw_scene(gfx::DrawList &list, const ui::Fonts &fonts, int scene, f
 inline void draw_scroller(gfx::DrawList &list, const ui::FontRef &font, float time,
                           float left_edge, float right_edge)
 {
-    constexpr std::string_view kMessage =
-        "PS5 SAVE SYNC CRACKTRO ... 32 DEMOSCENE EFFECTS ON ONE TABLE ... STARFIELD * COPPER BARS * "
-        "RASTER BARS * PLASMA * MOIRE * FIRE * WATER RIPPLES * ROTOZOOMER * BOBS * SHADEOBS * "
-        "CHECKERBOARD * GLITCH * DITHERING * HALFTONE * TUNNEL * TWISTED BARS * VOXEL LANDSCAPE * "
-        "MODE 7 * SPHERE MAPPING * CUBE MAPPING * BUMP MAPPING * DOT SPHERE * WIREFRAME * FLAT AND "
-        "PHONG SHADING * GLENZ VECTORS * SHADOW MAPPING * MANDELBROT * JULIA * MANDELBULB * "
-        "METABALLS * PARTICLES * BLOOM * GOD RAYS * MOTION BLUR * DEPTH OF FIELD * FEEDBACK TRAILS "
-        "... GREETINGS TO ALL PS5 HOMEBREW LEGENDS ... ";
+    const std::string_view kMessage = kScrollerText;
     constexpr float kSize = 23.0f;
     float total = 0.0f;
     for (char c : kMessage)
@@ -1066,41 +1044,22 @@ inline void draw_scroller(gfx::DrawList &list, const ui::FontRef &font, float ti
     }
 }
 
-// Full about screen: background, always-on starfield, current tableau, logo,
-// scene badge, 10 s progress bar and sine scroller.
+// Full about screen: background, always-on starfield, current tableau, logo and sine scroller.
 inline void draw(gfx::DrawList &list, const ui::Fonts &fonts, float about_time, float scroller_edge)
 {
     const float local = std::fmod(about_time, kSceneTime);
     const int scene = static_cast<int>(about_time / kSceneTime) % kSceneCount;
+    const int id = kSceneIds[scene];
     const float fade = smooth01(local / 0.30f) * smooth01((kSceneTime - local) / 0.30f);
     const float time = about_time;
     list.gradient_rect({0.0f, 0.0f, 1920.0f, 1080.0f}, 0.0f, Color::rgb(0x04050d),
                        Color::rgb(0x0e0a26));
-    draw_stars(list, time, scene == 0 ? 0.78f : 0.16f, scene == 0 ? 280 : 150,
-               scene == 0 ? 0.95f : 0.42f);
+    draw_stars(list, time, id == 0 ? 0.78f : 0.16f, id == 0 ? 280 : 150,
+               id == 0 ? 0.95f : 0.42f);
     list.push_opacity(fade);
-    draw_scene(list, fonts, scene, local, time);
+    draw_scene(list, fonts, id, local, time);
     list.pop_opacity();
-    draw_logo(list, fonts, time, scene == 0 || scene == 10);
-
-    // Scene badge + progress timer.
-    const std::string name = scene_name(scene);
-    const float label_w = std::min(1540.0f, fonts.semibold.measure(name, 19.0f, 2.0f) + 64.0f);
-    list.shadow({56.0f, 186.0f, label_w, 48.0f}, 12.0f, 22.0f, Color::rgb(0x000000, 0.45f));
-    list.rounded_rect({56.0f, 180.0f, label_w, 44.0f}, 12.0f, Color::rgb(0x080a18, 0.76f));
-    list.bordered_rect({56.0f, 180.0f, label_w, 44.0f}, 12.0f, Color::rgb(0x000000, 0.0f), 1.5f,
-                       kCrackAccent.with_alpha(0.55f));
-    list.rounded_rect({74.0f, 194.0f, 5.0f, 16.0f}, 2.5f, kCrackAccent);
-    ui::text(list, fonts.semibold, name, 92.0f, 209.0f, 19.0f, kCrackInk, gfx::Align::left, 2.0f);
-
-    char counter[32];
-    std::snprintf(counter, sizeof(counter), "%02d / %02d", scene + 1, kSceneCount);
-    ui::text(list, fonts.mono, counter, 1856.0f, 212.0f, 20.0f, kCrackInk.with_alpha(0.8f),
-             gfx::Align::right);
-    const Rect track{1560.0f, 226.0f, 296.0f, 4.0f};
-    list.rounded_rect(track, 2.0f, Color::rgb(0xffffff, 0.16f));
-    list.rounded_rect({track.x, track.y, std::max(4.0f, track.w * local / kSceneTime), track.h}, 2.0f,
-                      kCrackAccent);
+    draw_logo(list, fonts, time, id == 0 || id == 10);
 
     // Bottom gradient for hint/scroller legibility.
     list.gradient_rect({0.0f, 900.0f, 1920.0f, 180.0f}, 0.0f, Color::rgb(0x04050d, 0.0f),

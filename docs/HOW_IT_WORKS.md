@@ -1,4 +1,4 @@
-# How PS5 Save Sync works
+# How Dark-Sync works
 
 ```
                 PS5 (payload ELF, /data/ps5sync)

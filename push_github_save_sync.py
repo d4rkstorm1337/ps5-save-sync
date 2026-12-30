@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pousse PS5 Save Sync (code + release) vers un dépôt GitHub privé.
+"""Pousse Dark-Sync (code + release) vers un dépôt GitHub privé.
 
 Usage:
   export GH_TOKEN=ghp_xxx          # PAT classic scope repo, ou fine-grained
@@ -181,10 +181,10 @@ def ensure_repo(token: str, owner: str, repo: str, private: bool, login: str, de
 
 def default_assets(version: str) -> list[Path]:
     names = [
-        "PS5-Save-Sync-4xx.pkg",
-        "PS5-Save-Sync-4xx-appfolder.zip",
-        f"PS5-Save-Sync-{version}.elf",
-        f"PS5-Save-Sync-4xx-{version}.elf",
+        "Dark-Sync-4xx.pkg",
+        "Dark-Sync-4xx-appfolder.zip",
+        f"Dark-Sync-{version}.elf",
+        f"Dark-Sync-4xx-{version}.elf",
         "SHA256SUMS-4xx.txt",
     ]
     return [ROOT / "dist" / n for n in names if (ROOT / "dist" / n).is_file()]
@@ -194,7 +194,7 @@ def release_body(version: str, tag: str, assets: list[tuple[Path, str]], notes: 
     if notes:
         return notes.rstrip() + "\n"
     lines = [
-        f"## PS5 Save Sync v{version}",
+        f"## Dark-Sync v{version}",
         "",
         "Application PS5 native/payload pour synchroniser et versionner les sauvegardes PS4/PS5 "
         "vers dossier, WebDAV, S3, FTP ou SFTP.",
@@ -206,8 +206,8 @@ def release_body(version: str, tag: str, assets: list[tuple[Path, str]], notes: 
     lines += [
         "",
         "### Installation",
-        "- Installer `PS5-Save-Sync-4xx.pkg` (FW 4.00) avec votre gestionnaire FPKG, ou",
-        "- décompresser `PS5-Save-Sync-4xx-appfolder.zip` dans le dossier de titre.",
+        "- Installer `Dark-Sync-4xx.pkg` (FW 4.00) avec votre gestionnaire FPKG, ou",
+        "- décompresser `Dark-Sync-4xx-appfolder.zip` dans le dossier de titre.",
         "- Payload ELF : envoyer via le loader (port 9021).",
         "",
         f"Tag : `{tag}`",
@@ -227,7 +227,7 @@ def upload_asset(token: str, upload_url: str, path: Path, name: str, dry_run: bo
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Pousse PS5 Save Sync vers GitHub en privé + release")
+    ap = argparse.ArgumentParser(description="Pousse Dark-Sync vers GitHub en privé + release")
     ap.add_argument("--token", help="token GitHub (sinon GH_TOKEN/GITHUB_TOKEN)")
     ap.add_argument("--owner", help="compte ou organisation GitHub (sinon GITHUB_OWNER ou compte du token)")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPO", "ps5-save-sync"))
@@ -257,7 +257,7 @@ def main() -> int:
         raise SystemExit("Ce script doit être lancé depuis le dépôt git ps5-save-sync")
     version = read_version()
     tag = args.tag or f"v{version}"
-    title = args.title or f"PS5 Save Sync {tag}"
+    title = args.title or f"Dark-Sync {tag}"
     commit = git("rev-parse", "HEAD")
     status = git("status", "--porcelain", check=True)
     if status and not args.allow_dirty:
@@ -284,7 +284,7 @@ def main() -> int:
     )
     login = user.get("login", owner) if isinstance(user, dict) else owner
     repo_data = ensure_repo(token, owner, args.repo, private, login,
-                            "PS5 Save Sync — synchronisation versionnée des sauvegardes PS4/PS5",
+                            "Dark-Sync — synchronisation versionnée des sauvegardes PS4/PS5",
                             args.dry_run)
     full_name = repo_data.get("full_name", f"{owner}/{args.repo}") if isinstance(repo_data, dict) else f"{owner}/{args.repo}"
 

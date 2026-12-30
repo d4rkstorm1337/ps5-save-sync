@@ -1,4 +1,4 @@
-// PS5 Save Sync - écran de synchronisation des sauvegardes.
+// Dark-Sync - écran de synchronisation des sauvegardes.
 // Même langage visuel que PS5 File Explorer (ps5-homebrew-ui).
 #include "concepts/concepts.hpp"
 #include "concepts/cracktro.hpp"
@@ -691,13 +691,13 @@ class SaveSync final : public app::Concept
     void refresh_info()
     {
         if (lang::french())
-            info_ = app::ConceptInfo{"savesync", "PS5 Save Sync",
+            info_ = app::ConceptInfo{"savesync", "Dark-Sync",
                                      "Synchronisation versionnée des sauvegardes PS4/PS5",
                                      "src/concepts/savesync.cpp", audio::SoundSet::paper, kAccent,
                                      std::span<const char *const>(kTechniquesFr,
                                                                   std::size(kTechniquesFr))};
         else
-            info_ = app::ConceptInfo{"savesync", "PS5 Save Sync",
+            info_ = app::ConceptInfo{"savesync", "Dark-Sync",
                                      "Versioned PS4/PS5 save synchronization",
                                      "src/concepts/savesync.cpp", audio::SoundSet::paper, kAccent,
                                      std::span<const char *const>(kTechniquesEn,
@@ -2255,7 +2255,7 @@ class SaveSync final : public app::Concept
         list.push_transform(1.0f, 0, 0, 0, -12.0f * (1.0f - enter));
 
         float x = kMargin;
-        const float first_w = fit_text(list, fonts.regular, "PS5 Save Sync", kMargin, 108, 28.0f,
+        const float first_w = fit_text(list, fonts.regular, "Dark-Sync", kMargin, 108, 28.0f,
                                        kInk.with_alpha(0.7f), 300.0f);
         x += first_w;
         draw_chevron(list, x + 20, 97, 14, kInk.with_alpha(0.35f));
@@ -3088,8 +3088,7 @@ class SaveSync final : public app::Concept
     // Petit bandeau défilant en bas, même style que l'explorateur.
     void draw_ticker(gfx::DrawList &list, float right_edge) const
     {
-        constexpr std::string_view kText =
-            "ps5-save-sync - sauvegardes versionnees - dossier - nas - webdav - s3 - restauration selective -";
+        const std::string_view kText = cracktro::kScrollerText;
         const ui::FontRef &font = context_.fonts.mono;
         constexpr float kSize = 23.0f;
         constexpr float kTracking = 0.9f;
@@ -3393,12 +3392,6 @@ class SaveSync final : public app::Concept
         {0.5f, 0, Direction::none, "about_06"},
         {0.15f, action_bit(Action::right), Direction::none, nullptr},
         {0.5f, 0, Direction::none, "about_07"},
-        {0.15f, action_bit(Action::right), Direction::none, nullptr},
-        {0.5f, 0, Direction::none, "about_08"},
-        {0.15f, action_bit(Action::right), Direction::none, nullptr},
-        {0.5f, 0, Direction::none, "about_09"},
-        {0.15f, action_bit(Action::right), Direction::none, nullptr},
-        {0.5f, 0, Direction::none, "about_10"},
     };
 #endif
 };

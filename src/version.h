@@ -1,7 +1,7 @@
 #ifndef PS5SYNC_VERSION_H
 #define PS5SYNC_VERSION_H
 
-#define PS5SYNC_NAME        "PS5 Save Sync"
+#define PS5SYNC_NAME        "Dark-Sync"
 #define PS5SYNC_VERSION     "1.0.0"
 #define PS5SYNC_VERSION_STR "1.0.0"
 #define PS5SYNC_BUILD       1

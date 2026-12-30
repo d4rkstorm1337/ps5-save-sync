@@ -4,7 +4,7 @@ VERSION   := 1.0.0
 BUILD_NUM := 1
 FW_TAG    ?= 1360
 FW_NAME    = $(if $(filter 4xx,$(FW_TAG)),4xx-,$(if $(filter 1360,$(FW_TAG)),, $(FW_TAG)-))
-ELF       := dist/PS5-Save-Sync-$(FW_NAME)$(VERSION)-b$(BUILD_NUM).elf
+ELF       := dist/Dark-Sync-$(FW_NAME)$(VERSION)-b$(BUILD_NUM).elf
 BUILD     := build/ps5-$(FW_TAG)
 
 CFLAGS    := -std=c11 -Wall -Wextra -O2 -Isrc $(if $(filter 4xx,$(FW_TAG)),-DPS5_FW4XX,)
@@ -19,8 +19,8 @@ HEADERS := $(wildcard src/*.h)
 $(ELF): src/dashboard_embed.h $(OBJS)
 	@mkdir -p dist
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
-	@cp $@ dist/PS5-Save-Sync-$(FW_NAME)$(VERSION).elf
-	@cp $@ dist/PS5-Save-Sync-$(if $(filter 4xx,$(FW_TAG)),4xx,standard).elf
+	@cp $@ dist/Dark-Sync-$(FW_NAME)$(VERSION).elf
+	@cp $@ dist/Dark-Sync-$(if $(filter 4xx,$(FW_TAG)),4xx,standard).elf
 	@echo "[+] Built successfully: $@"
 
 src/dashboard_embed.h: www/index.html tools/embed.py

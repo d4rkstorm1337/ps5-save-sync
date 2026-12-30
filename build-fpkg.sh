@@ -12,9 +12,9 @@ fi
 # sur 4.xx). Le layout Kraken par defaut est celui qui se lance (meme correctif qu'input-bridge).
 mkdir -p dist
 python3 "$PKG_KIT/ps5pkgkit.py" build native-app/dist/PPSA99011 \
-  -o dist/PS5-Save-Sync-4xx.pkg --firmware 4.00 --size-firmware 4.00
-python3 "$PKG_KIT/ps5pkgkit.py" verify dist/PS5-Save-Sync-4xx.pkg
+  -o dist/Dark-Sync-4xx.pkg --firmware 4.00 --size-firmware 4.00
+python3 "$PKG_KIT/ps5pkgkit.py" verify dist/Dark-Sync-4xx.pkg
 # Archive de l'application (dossier de titre) pour installation par dossier
-cp native-app/dist/PPSA99011.zip dist/PS5-Save-Sync-4xx-appfolder.zip
-sha256sum dist/PS5-Save-Sync-4xx.pkg dist/PS5-Save-Sync-4xx-appfolder.zip > dist/SHA256SUMS-4xx.txt
+cp native-app/dist/PPSA99011.zip dist/Dark-Sync-4xx-appfolder.zip
+sha256sum dist/Dark-Sync-4xx.pkg dist/Dark-Sync-4xx-appfolder.zip > dist/SHA256SUMS-4xx.txt
 cat dist/SHA256SUMS-4xx.txt

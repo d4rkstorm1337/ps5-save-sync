@@ -26,7 +26,7 @@ endif
 
 send: ps5
 	@echo "[*] Envoi du payload vers PS5 $(PS5_HOST):$(PS5_PORT)..."
-	python3 -c "import socket,glob; f=open(sorted(glob.glob('dist/PS5-Save-Sync-*-b*.elf'))[0],'rb').read(); s=socket.create_connection(('$(PS5_HOST)', $(PS5_PORT)), timeout=5); s.sendall(f); s.close(); print('[+] Payload envoye!')"
+	python3 -c "import socket,glob; f=open(sorted(glob.glob('dist/Dark-Sync-*-b*.elf'))[0],'rb').read(); s=socket.create_connection(('$(PS5_HOST)', $(PS5_PORT)), timeout=5); s.sendall(f); s.close(); print('[+] Payload envoye!')"
 
 CORE_SRCS := src/util.c src/crypto.c src/sfo.c src/config.c src/repo.c src/state.c src/source.c src/titles_db.c src/http.c src/net_sock.c src/ftp.c src/sftp.c src/remote.c src/sync.c
 HOST_CFLAGS := -std=c11 -O2 -Wall -Wextra -D_GNU_SOURCE -Isrc

@@ -1,2 +1,2 @@
-006a39d80452576f9adea4c13fe3f3107445501307c8de75d2c0144f271f2c72  dist/PS5-Save-Sync-4xx.pkg
-3b20cc6fe844480b468ce7c55de2f0dc6bfc4efb6fdb1ecad0cac055bd378ee8  dist/PS5-Save-Sync-4xx-appfolder.zip
+24a7f20dea3a6f3da189e8d91dd632d40e26a6b8f6e0b840b25cdb2b54149119  dist/Dark-Sync-4xx.pkg
+4858a22a58d597631645c54eee6dbc2d4e5189f385f185a97bc962fccf8add7b  dist/Dark-Sync-4xx-appfolder.zip
