@@ -1,6 +1,7 @@
 // PS5 Save Sync - écran de synchronisation des sauvegardes.
 // Même langage visuel que PS5 File Explorer (ps5-homebrew-ui).
 #include "concepts/concepts.hpp"
+#include "concepts/cracktro.hpp"
 #include "audio/cues.hpp"
 #include "core/input.hpp"
 #include "core/lang.hpp"
@@ -620,7 +621,7 @@ class SaveSync final : public app::Concept
             update_resolve(input, feedback);
             break;
         case Layer::about:
-            update_about(input, feedback);
+            update_about(input, dt, feedback);
             break;
         case Layer::remotes:
             update_remotes(input, feedback);
@@ -1367,6 +1368,7 @@ class SaveSync final : public app::Concept
             break;
         }
         case kAbout:
+            about_time_ = 0.0f;
             layer_ = Layer::about;
             feedback.play(audio::Cue::modal_open);
             break;
@@ -2125,11 +2127,29 @@ class SaveSync final : public app::Concept
     }
 
     // ---- à propos ---------------------------------------------------------
-    void update_about(const InputFrame &input, app::Feedback &feedback)
+    void update_about(const InputFrame &input, float dt, app::Feedback &feedback)
     {
         if (input.is_pressed(Action::confirm) || input.is_pressed(Action::back) ||
             input.is_pressed(Action::menu))
+        {
             close_layer(feedback);
+            return;
+        }
+        about_time_ += context_.settings.reduced_motion ? dt * 0.35f : dt;
+        const int scene = static_cast<int>(about_time_ / cracktro::kSceneTime) % cracktro::kSceneCount;
+        if (input.is_pressed(Action::north) || input.is_pressed(Action::right))
+        {
+            about_time_ = static_cast<float>((scene + 1) % cracktro::kSceneCount) *
+                              cracktro::kSceneTime + 0.05f;
+            feedback.play(audio::Cue::tab, 1.0f, 0.2f);
+        }
+        else if (input.is_pressed(Action::left))
+        {
+            about_time_ = static_cast<float>((scene + cracktro::kSceneCount - 1) %
+                                             cracktro::kSceneCount) *
+                              cracktro::kSceneTime + 0.05f;
+            feedback.play(audio::Cue::tab, 1.0f, -0.2f);
+        }
     }
 
     // ---- animations -------------------------------------------------------
@@ -3041,38 +3061,11 @@ class SaveSync final : public app::Concept
 
     void draw_about(gfx::DrawList &list, std::uint32_t glass) const
     {
-        const ui::Fonts &fonts = context_.fonts;
-        const Rect panel{400, 296, 1120, 488};
-        char text[256];
-        push_layer(list, Layer::about, panel);
-        glass_panel(list, glass, panel, kDialogRadius);
-        const Rect art{panel.x + 44, panel.y + 44, 480, 270};
-        list.gradient_rect(art, 14, kAccent.with_alpha(0.12f), kAccent.with_alpha(0.03f));
-        draw_icon(list, fsx::Kind::save, art.cx(), art.cy(), 120, kAccent);
-        list.bordered_rect(art, 14, kClear, 1.5f, kWhite.with_alpha(0.12f));
-        const float x = panel.x + 568;
-        const float w = panel.w - 568 - 44;
-        ui::text(list, fonts.semibold, lang::t("SYNCHRONISATION", "SYNC"), x, panel.y + 66, 15,
-                 kAccent, gfx::Align::left, 3.0f);
-        ui::text(list, fonts.semibold, "PS5 Save Sync", x, panel.y + 110, 32, kInk);
-        float y = panel.y + 132;
-        const auto fact = [&](const char *label, const std::string &value, const ui::FontRef &font)
-        {
-            ui::text(list, fonts.regular, label, x, y + 30, 20, kInk.with_alpha(0.5f));
-            fit_text(list, font, value, x + w, y + 30, kMonoSize, kInk.with_alpha(0.92f), w - 130,
-                     gfx::Align::right);
-            list.rounded_rect({x, y + 45.5f, w, 1}, 0, kWhite.with_alpha(0.07f));
-            y += 46.0f;
-        };
-        fact(lang::t("Appareil", "Device"), snap_.device_id[0] ? snap_.device_id : "—", fonts.mono);
-        std::snprintf(text, sizeof(text), "http://PS5:%d/", snap_.port);
-        fact(lang::t("Interface web", "Web dashboard"), text, fonts.mono);
-        fact(lang::t("Politique", "Policy"), snap_.policy[0] ? snap_.policy : "—", fonts.mono);
-        std::snprintf(text, sizeof(text), "%d", snap_.retention);
-        fact(lang::t("Rétention", "Retention"), text, fonts.mono);
-        fit_text(list, fonts.regular, lang::t("Dossier local : /download0/ps5sync", "Local folder: /download0/ps5sync"),
-                 x, panel.y + panel.h - 44, 19, kInk.with_alpha(0.45f), w);
-        pop_layer(list);
+        (void)glass;
+        const float t = fx_[static_cast<int>(Layer::about)].value;
+        list.push_opacity(tween::clamp01(t * 1.6f));
+        cracktro::draw(list, context_.fonts, about_time_, kRight - 320.0f);
+        list.pop_opacity();
     }
 
     void draw_toast(gfx::DrawList &list) const
@@ -3198,8 +3191,8 @@ class SaveSync final : public app::Concept
         case Layer::resolve:
         case Layer::about:
         {
-            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Choisir", "Choose")},
-                                      {ui::Button::back, lang::t("Annuler", "Cancel")}};
+            const ui::Hint hints[] = {{ui::Button::dpad, lang::t("Effet", "Effect")},
+                                      {ui::Button::back, lang::t("Fermer", "Close")}};
             ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
             break;
         }
@@ -3259,6 +3252,7 @@ class SaveSync final : public app::Concept
 
     float age_ = 0.0f;
     float clock_ = 0.0f;
+    float about_time_ = 0.0f;
     tween::Spring highlight_y_;
     Direction nav_latched_ = Direction::none;
     float nav_repeat_left_ = 0.0f;
@@ -3371,6 +3365,40 @@ class SaveSync final : public app::Concept
         {0.15f, 0, Direction::down},
         {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
         {0.4f, 0, Direction::none, "remote_edit"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.1f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_00"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_01"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_02"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_03"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_04"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_05"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_06"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_07"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_08"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_09"},
+        {0.15f, action_bit(Action::right), Direction::none, nullptr},
+        {0.5f, 0, Direction::none, "about_10"},
     };
 #endif
 };

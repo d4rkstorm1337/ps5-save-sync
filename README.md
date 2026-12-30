@@ -78,6 +78,12 @@ Native PS5 interface (1080p OpenGL, `ps5-homebrew-ui` kit — host-rendered prev
   dashboard. Remotes (folder, WebDAV, S3, FTP, SFTP) are configured directly from the PS5 screen:
   `Options` → `Configure remotes` (add, edit, delete with the on-screen keyboard), without going
   through the web interface.
+- **About cracktro**: the `About` screen is a full-screen demoscene cracktro with starfield, sine
+  scroller, logo and 11 automatic tableaux (new effects every 10 seconds) — copper/raster bars,
+  plasma, moire, fire/water ripples, rotozoomer, bobs/shadebobs, checkerboard, glitch/dithering/
+  halftone, tunnel/twisted bars, voxel landscape/Mode 7, wireframe/flat/Phong/Glenz, sphere/cube
+  mapping, fake bump mapping, dot sphere, fractals, metaballs, particles, bloom, god rays, DoF,
+  motion blur and feedback trails. The D-pad switches tableaux manually.
 - **Embedded web dashboard** (no external dependencies, HTML/CSS/JS inside the ELF):
   - remote status, last push/pull/conflict/error summary;
   - CUSA/PPSA save cards, state (`synced`, `pending`, `conflict`, `error`);
