@@ -11,7 +11,7 @@ CFLAGS    := -std=c11 -Wall -Wextra -O2 -Isrc $(if $(filter 4xx,$(FW_TAG)),-DPS5
 LDLIBS    += -lSceHttp2 -lSceSsl -lSceNet -lSceSystemService -lkernel_sys -lpthread
 
 SRCS := src/util.c src/crypto.c src/sfo.c src/config.c src/repo.c src/state.c \
-        src/source.c src/http.c src/net_sock.c src/ftp.c src/sftp.c \
+        src/source.c src/titles_db.c src/http.c src/net_sock.c src/ftp.c src/sftp.c \
         src/remote.c src/sync.c src/app.c src/web.c src/main.c
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 HEADERS := $(wildcard src/*.h)

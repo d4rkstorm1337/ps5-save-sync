@@ -1,4 +1,5 @@
 #include "source.h"
+#include "titles_db.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -240,6 +241,7 @@ int source_lookup_title_name(const char *title_id, char *out, size_t outsz) {
         if (!is_file(path)) continue;
         if (lookup_name_in_file(path, norm, out, outsz) == 0) return 0;
     }
+    if (titles_db_lookup(norm, out, outsz) == 0) return 0;
     return -1;
 }
 

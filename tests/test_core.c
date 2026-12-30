@@ -3,6 +3,7 @@
 #include "repo.h"
 #include "sfo.h"
 #include "source.h"
+#include "titles_db.h"
 #include "state.h"
 #include "util.h"
 #include <stdio.h>
@@ -142,6 +143,11 @@ static void test_param_json_title(void) {
     CHECK(source_param_json_title(esc, name, sizeof(name)) == 0);
     CHECK(strcmp(name, "Jeu \xc3\xa9t\xc3\xa9 \"test\"") == 0);
     CHECK(source_param_json_title("{\"x\":1}", name, sizeof(name)) != 0);
+    CHECK(titles_db_lookup("PPSA03016", name, sizeof(name)) == 0);
+    CHECK(strcmp(name, "Marvel\xe2\x80\x99s Spider-Man 2") == 0);
+    CHECK(source_lookup_title_name("PPSA08260", name, sizeof(name)) == 0);
+    CHECK(strcmp(name, "Star Wars Outlaws") == 0);
+    CHECK(titles_db_lookup("PPSA99998", name, sizeof(name)) != 0);
 }
 
 static void test_repo_state(void) {
