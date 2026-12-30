@@ -336,6 +336,13 @@ static void add_status(save_status_list_t *list, const found_title_t *found, con
     save_status_list_add(list, &s);
 }
 
+static const char *title_display_name(const char *title_id, const char *stored,
+                                      char *buf, size_t bufsz) {
+    if (stored && stored[0] && strcmp(stored, title_id) != 0) return stored;
+    if (source_lookup_title_name(title_id, buf, bufsz) == 0) return buf;
+    return (stored && stored[0]) ? stored : title_id;
+}
+
 /* ------------------------------------------------------- snapshot creation */
 
 static int create_or_reuse_snapshot(syncc_t *ctx, const source_entry_t *src, const found_title_t *found,
@@ -756,7 +763,9 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
             save_status_t s;
             memset(&s, 0, sizeof(s));
             snprintf(s.title_id, sizeof(s.title_id), "%s", title);
-            snprintf(s.name, sizeof(s.name), "%s", head.meta_title[0] ? head.meta_title : title);
+            char display[160];
+            snprintf(s.name, sizeof(s.name), "%s",
+                     title_display_name(title, head.meta_title, display, sizeof(display)));
             snprintf(s.app_ver, sizeof(s.app_ver), "%s", head.meta_app_ver);
             snprintf(s.category, sizeof(s.category), "%s", head.meta_category);
             snprintf(s.state, sizeof(s.state), "pending");
@@ -778,7 +787,9 @@ int sync_run(repo_t *repo, state_t *state, app_config_t *cfg,
             save_status_t s;
             memset(&s, 0, sizeof(s));
             snprintf(s.title_id, sizeof(s.title_id), "%s", title);
-            snprintf(s.name, sizeof(s.name), "%s", head.meta_title[0] ? head.meta_title : title);
+            char display[160];
+            snprintf(s.name, sizeof(s.name), "%s",
+                     title_display_name(title, head.meta_title, display, sizeof(display)));
             snprintf(s.app_ver, sizeof(s.app_ver), "%s", head.meta_app_ver);
             snprintf(s.category, sizeof(s.category), "%s", head.meta_category);
             snprintf(s.source, sizeof(s.source), "%s", target->id);

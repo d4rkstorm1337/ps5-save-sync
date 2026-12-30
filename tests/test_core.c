@@ -2,6 +2,7 @@
 #include "crypto.h"
 #include "repo.h"
 #include "sfo.h"
+#include "source.h"
 #include "state.h"
 #include "util.h"
 #include <stdio.h>
@@ -132,6 +133,17 @@ static void test_config(void) {
     CHECK(config_parse_text("[remote:x]\ntype=s3\nendpoint=http://x\n", &cfg, err, sizeof(err)) != 0);
 }
 
+static void test_param_json_title(void) {
+    char name[160];
+    const char *en = "{\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"Astro's Playroom\"}}}";
+    CHECK(source_param_json_title(en, name, sizeof(name)) == 0);
+    CHECK(strcmp(name, "Astro's Playroom") == 0);
+    const char *esc = "{\"titleName\":\"Jeu \\u00e9t\\u00e9 \\\"test\\\"\"}";
+    CHECK(source_param_json_title(esc, name, sizeof(name)) == 0);
+    CHECK(strcmp(name, "Jeu \xc3\xa9t\xc3\xa9 \"test\"") == 0);
+    CHECK(source_param_json_title("{\"x\":1}", name, sizeof(name)) != 0);
+}
+
 static void test_repo_state(void) {
     char tmp[] = "/tmp/opencode/ps5sync-repo-XXXXXX";
     CHECK(mkdtemp(tmp) != NULL);
@@ -253,6 +265,7 @@ int main(void) {
     test_crypto();
     test_sfo();
     test_config();
+    test_param_json_title();
     test_repo_state();
     printf("test_core: %d checks, %d echecs\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

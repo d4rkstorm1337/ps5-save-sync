@@ -34,7 +34,7 @@ HOST_CFLAGS := -std=c11 -O2 -Wall -Wextra -D_GNU_SOURCE -Isrc
 host-test: test
 test: src/dashboard_embed.h
 	@mkdir -p $(BUILD)
-	$(CC) $(HOST_CFLAGS) tests/test_core.c src/util.c src/crypto.c src/sfo.c src/config.c src/repo.c src/state.c -o $(BUILD)/test_core -lpthread
+	$(CC) $(HOST_CFLAGS) tests/test_core.c src/util.c src/crypto.c src/sfo.c src/config.c src/repo.c src/state.c src/source.c -o $(BUILD)/test_core -lpthread
 	./$(BUILD)/test_core
 	$(CC) $(HOST_CFLAGS) tests/test_sync.c $(CORE_SRCS) -o $(BUILD)/test_sync -lpthread
 	./$(BUILD)/test_sync

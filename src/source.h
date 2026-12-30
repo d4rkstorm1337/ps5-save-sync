@@ -36,6 +36,10 @@ void found_list_init(found_list_t *list);
 void found_list_free(found_list_t *list);
 void found_list_add(found_list_t *list, const found_title_t *item);
 int source_scan(const source_entry_t *src, found_list_t *out);
+/* Cherche le vrai nom d'un jeu via /user/appmeta (param.json / param.sfo). */
+int source_lookup_title_name(const char *title_id, char *out, size_t outsz);
+/* Extrait titleName d'un param.json PS5 (expose pour les tests). */
+int source_param_json_title(const char *json, char *out, size_t outsz);
 
 int source_apply_manifest(repo_t *repo, const manifest_t *m, const char *source_root,
                           const char *title_id, int (*filter)(const char *, void *), void *ctx,
