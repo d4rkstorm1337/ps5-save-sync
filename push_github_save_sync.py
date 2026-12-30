@@ -10,7 +10,7 @@ Le script :
   1. crée le dépôt privé s'il n'existe pas (ou le passe en privé) ;
   2. pousse le commit courant (HEAD) sur la branche main (configurable) ;
   3. crée/met à jour la release GitHub (tag = v<version>) ;
-  4. upload les .pkg, .zip, .elf et SHA256SUMS.
+  4. upload les .pkg, .zip et SHA256SUMS (pas les ELF).
 
 Options utiles :
   --owner LOGIN --repo NOM --branch main --tag v1.0.0
@@ -183,8 +183,6 @@ def default_assets(version: str) -> list[Path]:
     names = [
         "Dark-Sync-4xx.pkg",
         "Dark-Sync-4xx-appfolder.zip",
-        f"Dark-Sync-{version}.elf",
-        f"Dark-Sync-4xx-{version}.elf",
         "SHA256SUMS-4xx.txt",
     ]
     return [ROOT / "dist" / n for n in names if (ROOT / "dist" / n).is_file()]
@@ -208,7 +206,8 @@ def release_body(version: str, tag: str, assets: list[tuple[Path, str]], notes: 
         "### Installation",
         "- Installer `Dark-Sync-4xx.pkg` (FW 4.00) avec votre gestionnaire FPKG, ou",
         "- décompresser `Dark-Sync-4xx-appfolder.zip` dans le dossier de titre.",
-        "- Payload ELF : envoyer via le loader (port 9021).",
+        "- Les ELF payload ne sont pas publiés : compilez-les depuis les sources avec "
+        "`make ps5` / `make ps5-4xx`.",
         "",
         f"Tag : `{tag}`",
     ]

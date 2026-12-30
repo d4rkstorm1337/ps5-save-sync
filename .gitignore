@@ -11,3 +11,6 @@ native-app/build/
 native-app/dist/
 native-app/savesync_src/
 native-app/runtime/libc.prx
+
+# Les ELF payload sont des artefacts de build locaux (non publiés)
+dist/*.elf

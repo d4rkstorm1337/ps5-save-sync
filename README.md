@@ -118,6 +118,10 @@ work, but access to `/user/home` save folders is limited.
 
 ### Payload ELF (13.60 standard or 4.xx)
 
+The payload ELF files are local build artifacts: they are ignored by Git and are not uploaded to
+GitHub releases. Build them first with `make ps5 ps5-4xx` (see
+[Building from source](#building-from-source)).
+
 ```bash
 # Standard payload, FW 13.60
 /path/to/ps5-payload-sdk/bin/prospero-deploy -h <IP_PS5> -p 9021 \
@@ -177,16 +181,19 @@ LLVM_CONFIG=/usr/bin/llvm-config make ps5 ps5-4xx
 Build outputs in `dist/`:
 
 ```
-dist/Dark-Sync-1.0.0.elf               standard payload (FW 13.60)
-dist/Dark-Sync-standard.elf            standard payload copy
-dist/Dark-Sync-1.0.0-b1.elf            standard payload with build number
-dist/Dark-Sync-4xx-1.0.0.elf           FW 4.xx payload variant (-DPS5_FW4XX)
-dist/Dark-Sync-4xx-1.0.0-b1.elf        FW 4.xx payload with build number
-dist/Dark-Sync-4xx.elf                 FW 4.xx payload copy
+dist/Dark-Sync-1.0.0.elf               standard payload (FW 13.60, local only)
+dist/Dark-Sync-standard.elf            standard payload copy (local only)
+dist/Dark-Sync-1.0.0-b1.elf            standard payload with build number (local only)
+dist/Dark-Sync-4xx-1.0.0.elf           FW 4.xx payload variant (-DPS5_FW4XX, local only)
+dist/Dark-Sync-4xx-1.0.0-b1.elf        FW 4.xx payload with build number (local only)
+dist/Dark-Sync-4xx.elf                 FW 4.xx payload copy (local only)
 dist/Dark-Sync-4xx.pkg                 FW 4.00 FPKG (native app PPSA99011)
 dist/Dark-Sync-4xx-appfolder.zip       PPSA99011 title folder for folder-based install
 dist/SHA256SUMS-4xx.txt                checksums of the FPKG and app folder zip
 ```
+
+`dist/*.elf` is ignored by Git; the ELF payloads are not committed or attached to the GitHub
+release. Only the FPKG, the app folder zip and `SHA256SUMS-4xx.txt` are published.
 
 The native build copies the C sync core from `src/` into `native-app/src/savesync/`, compiles
 the app with `NATIVE_APP`, `PS5SYNC_UI`, `PS5_FW4XX` and `PS5SYNC_LIBSSH2` (for SFTP), bundles
