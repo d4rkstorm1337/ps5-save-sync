@@ -1,85 +1,272 @@
 # How Dark-Sync works
 
+Dark-Sync is split into a portable C sync engine (`src/`), two ways to run it (background
+payload ELF and native PS5 app), and an embedded web dashboard. The same C core is compiled into
+all targets; the native app adds the OpenGL interface and the SFTP backend.
+
 ```
-                PS5 (payload ELF, /data/ps5sync)
- ┌──────────────────────────────────────────────────────────────────────┐
- │  main.c     : credential elevation, stop flag/PID, web poll, signals │
- │  sync thread: auto loop (interval / UI request), app lock            │
- │   ├─ source.c : /user/home/<uid>/savedata{,_prospero}/ + param.sfo   │
- │   ├─ repo.c   : SHA-256 tree, CAS objects/xx/sha, manifests          │
- │   ├─ state.c  : bases, conflicts, local-only, log (state.txt)        │
- │   ├─ remote.c : folder | WebDAV | S3 (SigV4) | FTP | SFTP            │
- │   │    ├─ http.c : SceHttp2+SceSsl on PS5 / host HTTP client tests   │
- │   │    └─ ftp.c / sftp.c : passive+active FTP / libssh2+mbedTLS SFTP │
- │   └─ sync.c   : 3-way sync, conflicts, push/pull, restore, gc        │
- │  web.c      : embedded dashboard + JSON API (port 8096)              │
- │  native UI  : OpenGL 1080p screen (ps5-homebrew-ui, same as explorer)│
- │    └─ reads app_get_snapshot() (protected state cache) in a loop     │
- └──────────────────────────────────────────────────────────────────────┘
-        │ /data/ps5sync/repo (local)           │ network / folder
-        ▼                                      ▼
-   local versioning                    NAS / WebDAV / S3 / FTP / SFTP
+┌────────────────────────────── PS5 ───────────────────────────────┐
+│  Payload ELF (FW 13.60 / 4.xx)                                   │
+│    main.c      credential elevation, stop flag, PID, web poll    │
+│    web.c       embedded dashboard + JSON API on port 8096        │
+│                                                                  │
+│  Native app (FW 4.xx, title PPSA99011)                           │
+│    main.cpp    EGL/OpenGL, controller, audio, Lapy elevation     │
+│    concepts/savesync.cpp  1080p screen via ps5-homebrew-ui       │
+│    concepts/cracktro.hpp  About cracktro (8 demoscene tableaux)  │
+│    savesync/bridge.c      snapshot/version/remote/GC bridge      │
+│                                                                  │
+│  Sync thread (shared C core)                                     │
+│   ├─ source.c    save discovery + param.sfo + title lookup       │
+│   ├─ titles_db.c embedded fallback title database (~72k IDs)     │
+│   ├─ repo.c      SHA-256 tree, CAS objects, manifests            │
+│   ├─ state.c     bases, conflicts, local-only, log (state.txt)   │
+│   ├─ remote.c    folder | WebDAV | S3 | FTP | SFTP               │
+│   │    ├─ http.c   SceHttp2+SceSsl (ELF) / POSIX+resolver (app)  │
+│   │    ├─ ftp.c    passive + active FTP                          │
+│   │    └─ sftp.c   libssh2 + mbedTLS (native app only)           │
+│   └─ sync.c      3-way sync, conflicts, push/pull, restore, GC   │
+└──────────────────────────────────────────────────────────────────┘
+        │ local repository                      │ network / folder
+        ▼                                       ▼
+  /data/ps5sync/repo                    NAS / WebDAV / S3 / FTP / SFTP
+  (/download0/ps5sync in app sandbox)
 ```
+
+## Runtime layout
+
+### Payload ELF
+
+- Configuration, repository, state, exports, log, PID and stop flag live in
+  `/data/ps5sync/`.
+- `main()` elevates credentials (FW 13.60) so the process can read and write save folders,
+  initializes the app, starts the web server and sync thread, and polls for the `stop` file.
+- `config.ini` and `state.txt` are written with mode `0600`.
+- A PID file stops a previous instance on startup (same model as `ps5-input-bridge`).
+
+### Native 4.xx app
+
+- Small persistent files (`config.ini`, `state.txt`, `ps5sync.log`, `boot.log`, PID/stop)
+  stay under `/download0/ps5sync` inside the app sandbox.
+- Because `/download0` has a 256 MiB `downloadDataSize` quota, the CAS repository and exports
+  are placed in `/data/ps5sync/repo` and `/data/ps5sync/exports` when `/data` is available
+  after Lapy elevation. An empty leftover repository in `/download0` is cleaned up.
+- On startup the app requests elevation through `lapy.elf` and appends stages to
+  `/download0/ps5sync/boot.log` (`01 native...` → `07 main loop active`) so a failed launch can
+  be diagnosed from the console filesystem.
+- The web server runs on the same port as the payload while the OpenGL screen is displayed.
+
+## Save discovery and title names
+
+`source_discover()` finds the save roots from `saves_root` (default `/user/home`):
+
+- `<root>/<uid>/savedata/` — PS4 saves (`CUSAxxxxx`, source ID `ps4-<uid>`)
+- `<root>/<uid>/savedata_prospero/` — PS5 saves (`PPSAxxxxx`, source ID `ps5-<uid>`)
+
+If `saves_root` points directly at a `savedata`/`savedata_prospero` folder, that folder is
+scanned directly (useful for tests or work folders).
+
+For each title folder, Dark-Sync reads `sce_sys/param.sfo` in C: `TITLE`, `TITLE_ID`, `APP_VER`,
+`CONTENT_ID`, `CATEGORY`, `ATTRIBUTE`. The game name is resolved in this order:
+
+1. `TITLE` from the save's own `param.sfo`;
+2. console metadata in `/user/appmeta/<TITLE_ID>/param.json` or `param.sfo` (then
+   `/system_data/priv/appmeta/...`);
+3. the embedded fallback database `src/titles_db.c` (~72,000 PS4/PS5 title IDs, generated by
+   `tools/update_titles_db.py` from the sharpemu-site databases).
+
+The fallback exists because app metadata is only present for games currently installed; without
+it, uninstalled games only show their `CUSAxxxxx`/`PPSAxxxxx` ID.
+
+A quick local scan (`sync_scan_quick`) primes the native UI with the local save list before the
+full sync cycle runs. This keeps saves visible even when all remotes are unreachable.
 
 ## Sync cycle
 
-1. `pull_manifests()` lists `snapshots/` and `pruned/` on each remote, downloads unknown manifests
-   into the local repository after validation (body SHA-256, title, paths).
-2. `source_discover()` finds the roots: `/user/home/<uid>/savedata` and
-   `/user/home/<uid>/savedata_prospero` (or `saves_root` directly).
-3. `source_scan()` lists the `CUSAxxxxx`/`PPSAxxxxx` folders and reads `param.sfo`.
-4. For each `(source, title)`, `sync_one()` builds the local tree (`tree_hash`,
-   `content_mtime_ns`), loads the base and the remote head (parent-chain depth then date), then
-   applies the 3-way state machine:
-   - push if only the local side changed;
-   - pull + `source_apply_manifest()` (staging + atomic rename) if only the remote side changed;
-   - convergence if the trees are identical;
-   - conflict otherwise (`keep-both`, `local`, `remote`, `newest`, `manual`).
-5. New snapshots are pushed immediately: missing objects (HEAD then PUT), then the manifest. On
-   network failure the base is not advanced and the snapshot is retried on the next cycle
-   (deduplicated by `parent + tree_hash`).
-6. Titles that only exist remotely and have never been seen by this device are installed on the
-   first source (except `read_only` or a deliberate local deletion = existing base).
-7. `push_missing()` catches up local snapshots missing from a remote, except `local-only` and
-   `pruned` (tombstones).
-8. Atomic `state_save()` + `state_add_log()` + dashboard JSON cache.
+`sync_run()` executes one cycle at startup and then every `interval` seconds (minimum 5,
+default 300). `config.ini` is reloaded on each cycle.
 
-## Conflicts and losing versions
+1. **Pull manifests** — `pull_manifests()` lists `snapshots/` and `pruned/` on each remote and
+   downloads unknown manifests into the local repository after validation (body SHA-256,
+   snapshot ID, title ID, safe relative paths).
+2. **Discover and scan saves** — `source_discover()` + `source_scan()`, including `param.sfo`
+   metadata and title-name lookup.
+3. **Per `(source, title)`** — build the deterministic local tree (`tree_hash` and
+   `content_mtime_ns`), load the sync base and the remote head, then apply the three-way state
+   machine:
+   - **unchanged / unchanged** → nothing (`up_to_date`);
+   - **local changed / remote unchanged** → create an `auto` snapshot with parent = base and
+     push it;
+   - **local unchanged / remote changed** → pull objects, verify, apply atomically into the
+     save folder, update the base;
+   - **both changed, same content** → convergence; update the base;
+   - **both changed, different content** → conflict handling according to `policy`;
+   - **new title only on remote** → install on the first local source (unless `read_only` or the
+     title was deliberately deleted locally, indicated by an existing base).
+4. **Push** — missing objects are uploaded (HEAD, then PUT), followed by the manifest. On a
+   network failure the base is not advanced; the snapshot is deduplicated by
+   `parent + tree_hash` and retried on the next cycle.
+5. **Catch-up** — `push_missing()` uploads local snapshots missing from a remote (failed push,
+   newly added remote, snapshot received from another remote), skipping `local-only` snapshots
+   and IDs tombstoned in that remote's `pruned/`.
+6. **Persist** — atomic `state_save()`, `state_add_log()`, and refresh of the dashboard JSON
+   cache.
 
-- A `local-only` snapshot (`local_only` state in `state.txt`) is never pushed automatically. It
-  remains listed, restorable and exportable.
-- `resolve --keep local` reuses the conflicting local snapshot, unmarks `local-only`, pushes it as
-  the new head (parent = remote head), updates the base and closes the conflict.
-- `resolve --keep remote` applies the remote head into the PS5 save, keeps the local version as
-  `local-only`, updates the base and closes the conflict.
+Local deletions are never propagated to remotes, and a title intentionally deleted on this
+device is not re-installed from a remote.
 
-## Restore
+### Remote heads
 
-- `mode=source` without a filter: `source_apply_manifest()` writes into a staging folder
-  `.ps5sync-<title>-tmp-…`, verifies each object's SHA-256, then renames the old folder to
-  `.ps5sync-<title>-old-…`, moves the staging folder to `<TITLE>`, and deletes the old one
-  (rollback on failure).
-- `mode=source` with `files=` (glob patterns separated by comma/semicolon/newline): targeted merge
-  of files into the existing folder (atomic write per file).
-- `mode=export`: writes to `/data/ps5sync/exports/<TITLE>-<version>/` (or a supplied folder).
-- If objects are missing locally, they are downloaded again from the remotes and verified before
-  writing.
+The remote head for a title is selected by parent-chain depth (longest history wins), then
+creation date, then snapshot ID. This is robust to clock skew between the PS5 and other
+devices.
 
-## Remote retention and tombstones
+## Conflict policies
 
-`gc --remote --apply` (dashboard or API) keeps the `keep` most recent versions per title on each
-remote, writes `pruned/<id>.manifest`, deletes purged manifests and unreferenced objects. Other
-devices read `pruned/` in `pull_manifests()` and never push those IDs again. Local GC keeps the
-`keep` latest versions + all sync bases.
+| Policy | Behaviour |
+|---|---|
+| `keep-both` (default) | Local changes are kept and pushed as a child of the remote head (`conflict-keep-both`); the remote version remains in history. |
+| `local` | Local version wins and is pushed (`conflict-local-win`); losing remote history stays available. |
+| `remote` | Remote version wins and is applied; the losing local snapshot is marked `local-only` (`conflict-local-loser`) so it is never pushed automatically but remains restorable. |
+| `newest` | Compares `content_mtime_ns`; the newer side wins, ties fall back to `keep-both`. |
+| `manual` | Nothing is overwritten. A `conflict-local` snapshot is kept as `local-only`, and an active conflict is stored in `state.txt` and shown in the dashboard/native UI. |
+
+### Resolving manual conflicts
+
+- **Keep local** (`resolve --keep local`): reuses the conflicting local snapshot, clears its
+  `local-only` flag, pushes it as the new head (parent = remote head), updates the base and
+  closes the conflict.
+- **Keep remote** (`resolve --keep remote`): applies the remote head into the PS5 save, keeps
+  the local version as `local-only`, updates the base and closes the conflict.
+
+`local-only` snapshots are never pushed automatically. They stay listed, restorable and
+exportable, so a losing version is never lost.
+
+## Restore and export
+
+- **`mode=source` without a file filter** — `source_apply_manifest()` writes into a staging
+  folder `.ps5sync-<title>-tmp-…`, verifies each object's SHA-256, renames the old folder to
+  `.ps5sync-<title>-old-…`, moves the staging folder into place, then removes the old folder.
+  Failures roll back to the previous save.
+- **`mode=source` with `files=`** — targeted merge of selected paths (patterns separated by
+  comma, semicolon or newline) into the existing save folder, writing each file atomically.
+- **`mode=export`** — writes the snapshot to `/data/ps5sync/exports/<TITLE>-<version>/` (or the
+  app's export folder when running in the sandbox).
+- If objects are missing locally, they are downloaded from the remotes and verified before
+  being written.
+- A save restored on the console is published again as a new version on the next sync, so the
+  rollback is never silently overwritten by the old remote head.
+
+Close the game before restoring into a live PS5 save, or set `read_only=1`.
+
+## Retention and tombstones
+
+`gc --remote --apply` (dashboard, native Cleanup action or `POST /api/gc`) keeps the `keep`
+most recent versions per title on each remote, writes a tombstone
+`pruned/<id>.manifest`, deletes purged manifests and unreferenced objects. Other devices read
+`pruned/` during `pull_manifests()` and never re-upload those IDs. Local GC keeps the latest
+versions plus all sync bases. Simulation (`apply=0`) reports what would be removed without
+deleting anything.
+
+## Remote backends
+
+| Type | Details |
+|---|---|
+| `folder` | Local folder or mounted NAS/USB path. Recursive listing and path validation. |
+| `webdav` | PROPFIND/MKCOL/PUT/GET/HEAD/DELETE with Basic auth. Prefix is created with MKCOL. |
+| `s3` | SigV4 HMAC-SHA256 (`host;x-amz-content-sha256;x-amz-date`), path-style or virtual-host, paginated `ListObjectsV2`, PUT/GET/HEAD/DELETE. |
+| `ftp` | Passive (default) or active (`PORT`/`EPRT` with local listen socket), custom port, `MLSD` with `LIST` fallback, `MKD`, `STOR`, `RETR`, `SIZE`, `DELE`. |
+| `sftp` | Password authentication over SSH, custom port, `libssh2` + `mbedTLS` statically built into the native app. Not compiled into the host/payload ELF builds (returns a clear unavailable error there). |
+
+Transport differences:
+
+- Payload ELF: HTTP and HTTPS via `libSceHttp2`/`libSceSsl` (system certificates).
+- Native 4.00 app: plain HTTP sockets and IPv4 DNS resolution through `sceNetResolver`
+  (`getaddrinfo`/`fnmatch` from `libScePosixForWebKit` are avoided because those modules are not
+  loaded in a native app). WebDAV/S3 therefore use `http://` in the native app; SFTP has its own
+  embedded TLS stack.
+- Host tests use the POSIX HTTP client over HTTP and mocked servers.
+
+## Native UI and bridge
+
+`native-app/src/concepts/savesync.cpp` is the single native screen. It reads a cached snapshot
+from `savesync/bridge.c` (`ps5sync_ui_snapshot`) on a timer and calls bridge functions for
+actions:
+
+- `ps5sync_ui_sync_now`, `ps5sync_ui_restore`, `ps5sync_ui_resolve`, `ps5sync_ui_gc`;
+- `ps5sync_ui_versions` for per-title history;
+- `ps5sync_ui_remote_list/save/delete` for the remote manager.
+
+The remote manager uses a cached remote list and `pthread_mutex_trylock`, so opening the screen
+does not block on an in-progress sync. The remote form provides the on-screen keyboard, type
+selection (folder, WebDAV, S3, FTP, SFTP), FTP port and active/passive toggle, SFTP port, and
+credential/prefix/path fields. Validation matches the C config parser before writing
+`config.ini`.
+
+The interface shows `Saves`, `Conflicts` and `Remotes` in the left rail; the `Options` menu
+offers Sync now, Versions, Restore, Export, Configure remotes, Resolve, Clean up, language
+toggle and About. The bottom ticker and About scroller share their text.
+
+### About cracktro
+
+`native-app/src/concepts/cracktro.hpp` draws the About screen entirely through the kit's
+`gfx::DrawList`. It has an always-on starfield, neon `DARK-SYNC` logo, sine scroller, and eight
+tableaux that advance automatically every 10 seconds (or manually with D-pad left/right).
+
+Current tableaux combine multiple effects per scene:
+
+1. copper/raster bars, starfield, feedback trails
+2. plasma, moire, glitch/dithering/halftone
+3. tunnel, twisted bars, radial/zoom blur
+4. fire, water ripples, metaballs
+5. wireframe, flat shading, Phong shading, Glenz vectors
+6. sphere/environment mapping, cube mapping/reflections
+7. bobs, shadebobs, dot sphere/morphing, particles
+8. bloom/glow, god rays, feedback, glitch/dithering
+
+See [CRACKTRO.md](CRACKTRO.md) for screenshots and controls. The tour in `savesync.cpp` opens the
+About screen and captures one snapshot per tableau (`about_00` … `about_07`) for host
+verification and documentation.
 
 ## Security and reliability
 
-- Manifests: `snapshot_id = SHA-256(body)`, verified when loading from a remote; relative paths
-  validated (no `..`, no absolute path, no `\`), sizes/hashes verified.
-- Objects: name = SHA-256 of contents, verified on write and on every read/restore.
-- Atomic writes (`*.tmp` + `rename`), sensitive permissions `0600` for `config.ini` and
-  `state.txt`.
-- Concurrency: app mutex around repository/state, request mutex to trigger a sync without blocking
-  the web server; dashboard JSON cache served without lock.
-- Network: socket timeouts (host) / `SceHttp2` (PS5), HTTP status checked, no reachable remote =
-  sync deferred without modifying bases.
+- **Manifests**: `snapshot_id = SHA-256(body)` is verified whenever a manifest is loaded from a
+  remote; relative paths are validated (no `..`, no absolute paths, no backslashes); sizes and
+  hashes are checked.
+- **Objects**: named by SHA-256 of their contents; verified on write and on every read/restore.
+- **Atomic writes**: `*.tmp` + `rename`; `config.ini` and `state.txt` use mode `0600`.
+- **Concurrency**: the app mutex protects repository/state, the request mutex triggers a sync
+  without blocking the web server, and the dashboard JSON cache is served without holding the
+  repository lock.
+- **Network**: socket timeouts, HTTP status checks, and no reachable remote defers the sync
+  without advancing bases.
+- **Dashboard**: no authentication, bound to `0.0.0.0:8096`; keep it on a trusted LAN and do not
+  expose it to the internet. Remote credentials are stored in plain text in `config.ini`.
+- **SFTP**: password authentication only; the server host key is not verified against
+  `known_hosts`.
+- **Save writes**: restores use staging/atomic rename or per-file atomic writes; close the game
+  first, or use `read_only=1`.
+
+## Tests
+
+`make host-test` builds and runs five C binaries (277 checks):
+
+- `test_core` — crypto, SFO parsing/encoding, config, tree/CAS, manifests including traversal
+  rejection, state, local GC, embedded title lookup.
+- `test_sync` — simulated multi-device sync over a folder remote: push/pull, versioning,
+  rollback, policies, manual resolution, deletions, read-only, GC/tombstones, PS5 PS5
+  `savedata_prospero` discovery, unreachable remote behavior.
+- `test_remote` — mocked WebDAV and S3 servers (SigV4 verification, pagination, auth errors).
+- `test_ftp` — mocked FTP server in passive and active modes.
+- `test_app` — real embedded web server and app API, config validation/reload, restore/export,
+  GC and logs.
+
+The native UI is checked on the host with Mesa EGL snapshots:
+
+```bash
+cd native-app
+USE_CCACHE=0 bash tools/host-snapshots.sh build/snapshots savesync
+```
+
+This renders the main screen, dialogs and all eight cracktro tableaux with GL error checks.
+Frame rate, controller feel and hardware elevation still need validation on a real console.
